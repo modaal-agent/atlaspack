@@ -23,17 +23,55 @@ struct TemporaryDirectory {
 
   /// A page of flat colour, written as a real PVR — no image decoder needed,
   /// which is what lets these tests run on Linux.
+  ///
+  /// `pixels` defaults to fully transparent black, which satisfies every
+  /// encoding check trivially; pass your own to exercise one.
   @discardableResult
-  func writePage(_ name: String, width: Int, height: Int, premultiplied: Bool = true, sRGB: Bool = true)
+  func writePage(
+    _ name: String, width: Int, height: Int, premultiplied: Bool = true, sRGB: Bool = true,
+    pixels: [UInt8]? = nil
+  )
     throws -> URL
   {
-    let pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let pixels = pixels ?? [UInt8](repeating: 0, count: width * height * 4)
     let data = try PVR.encode(
       pixels: pixels, width: width, height: height,
       premultiplied: premultiplied, sRGB: sRGB)
     let target = file(name)
     try data.write(to: target)
     return target
+  }
+
+  /// One image in two encodings, for the premultiplication checks.
+  ///
+  /// A horizontal alpha ramp at a constant saturated colour: column `x` has
+  /// alpha `x % 256`. Partial alpha is the only place the two encodings differ
+  /// at all — at 0 and 255 they are the same bytes — so a fixture of flat
+  /// colour cannot exercise this and this one is nearly all edge.
+  static func rampPixels(width: Int, height: Int, premultiplied: Bool) -> [UInt8] {
+    let colour: (r: Int, g: Int, b: Int) = (255, 40, 0)
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    for x in 0..<width {
+      let alpha = x % 256
+      func channel(_ c: Int) -> UInt8 {
+        premultiplied ? UInt8((Double(c) * Double(alpha) / 255).rounded()) : UInt8(c)
+      }
+      // Straight alpha with the colour cleared under fully transparent pixels:
+      // what a default packer export looks like, and the case subtle enough to
+      // ship. Leaving the colour there instead floods the whole sprite quad,
+      // which is unmissable and therefore not the case worth guarding.
+      let rgb: (UInt8, UInt8, UInt8) =
+        (alpha == 0 && !premultiplied)
+        ? (0, 0, 0) : (channel(colour.r), channel(colour.g), channel(colour.b))
+      for y in 0..<height {
+        let i = (y * width + x) * 4
+        pixels[i] = rgb.0
+        pixels[i + 1] = rgb.1
+        pixels[i + 2] = rgb.2
+        pixels[i + 3] = UInt8(alpha)
+      }
+    }
+    return pixels
   }
 
   @discardableResult

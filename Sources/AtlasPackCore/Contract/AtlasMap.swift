@@ -59,8 +59,11 @@ public struct Pivot: Equatable, Sendable {
   public static let center = Pivot(x: 0.5, y: 0.5)
 
   /// `(0.5, 0.5)` is `SKSpriteNode`'s own default `anchorPoint`, so it needs no
-  /// handling and — the reason this matters — is the one pivot whose meaning is
-  /// identical under both candidate y conventions (V6). It is its own mirror.
+  /// handling at all, and it is its own mirror: `1 - 0.5 == 0.5`, so it means
+  /// the same point whichever corner y is measured from. Producers stamp it on
+  /// every frame once pivot points are enabled, which is why the common case
+  /// costs nothing. (The origin is in fact the **top**, matching every other
+  /// coordinate in the format — but nothing here depends on that.)
   public var isCenter: Bool { x == 0.5 && y == 0.5 }
 }
 

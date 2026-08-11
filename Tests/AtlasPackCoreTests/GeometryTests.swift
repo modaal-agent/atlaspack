@@ -53,7 +53,7 @@ struct GeometryTests {
     #expect(Pivot.center.isCenter)
     #expect(Pivot(x: 0.5, y: 0.5).isCenter)
     #expect(!Pivot(x: 0, y: 0).isCenter)
-    // 1 - 0.5 == 0.5: the reason the default needs no decision on V6.
+    // 1 - 0.5 == 0.5: the reason the default needs no decision at all.
     #expect(1 - Pivot.center.y == Pivot.center.y)
   }
 }

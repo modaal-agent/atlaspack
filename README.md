@@ -76,7 +76,8 @@ measured frame.
 | Rotation and trimming are **supported** | Both are real space wins, and the loader vends a configured node rather than a bare texture so callers never learn a sprite was rotated. |
 | Identical rects are legal; partial overlap is an error | `autoAliasEnabled` defaults on and collapses duplicate sprites onto one rect under several names. |
 | Unknown `meta`/frame keys ignored; unknown `meta.modaal` keys an error | Producers stamp their own extras. `meta.modaal` is ours, so a typo in it is a real mistake. |
-| `pivot` is **known**, never ignored | Enabling *Write pivot points* adds `pivot` to every frame. A non-default pivot that is silently dropped misplaces the sprite by its own size, in a map that passes every other check. |
+| `pivot` is **known**, never ignored; its y origin is the **top** | Enabling *Write pivot points* adds `pivot` to every frame. A non-default pivot that is silently dropped misplaces the sprite by its own size, in a map that passes every other check. `pivot.y` is measured from the top, like every other coordinate in this format, so an anchor is `(x, 1 - y)` — but no consumer applies one yet, so a non-default pivot is refused by name rather than honoured. |
+| Pages are premultiplied, and it is checked in the **pixels** | Consumers composite raw page bytes as premultiplied and never premultiply on their own. The header flag is a claim; `r,g,b <= a` is arithmetic that premultiplying cannot violate. |
 | Pages are numbered from 1, names unique across all of them | An atlas is an ordered set of `(page, map)` pairs. |
 
 ## Subcommands
@@ -171,6 +172,7 @@ the split keeps `verify` from implying coverage it does not have.
 | --- | --- |
 | Encrypted sheet (content protection) | ✅ the page is neither PNG nor PVR |
 | Non-default `pivot` | ✅ refused by name |
+| Straight alpha under a premultiplied flag | ✅ `r,g,b <= a`, no decoder needed |
 | `scale != 1`, or any resampling | ✅ `sourceSize` disagrees with the file |
 | `Crop` instead of `Trim` | ✅ with `--sources` |
 | Trim threshold eating soft edges | ✅ with `--sources`, on macOS |

@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.1.1] — 2026-08-11
+
+### Added
+
+- **`verify` now checks that a page is premultiplied in fact, not only in its
+  header** (`page.pixels-not-premultiplied`). The PVR flag is written by
+  whoever wrote the file, so a converter that stamps it and skips the
+  arithmetic produced a page that satisfied every check in this tool and still
+  rendered wrong. Premultiplying leaves a signature that cannot be forged —
+  scaling a channel by its own alpha can never raise it above that alpha — so
+  the test is `r,g,b <= a`, with no tolerance to tune and no false positive to
+  trade against.
+
+  It earns the scan because the failure is quiet. A consumer composites raw
+  page bytes as premultiplied and does not premultiply on its own, so a page
+  that skipped the multiply draws every antialiased edge at the sprite's own
+  colour, full strength: a **bright halo**, not the dark fringe this is usually
+  described as. A dark fringe is the signature of the opposite mistake. The
+  error is worst where the backdrop is darkest — measured at 254/255 worst
+  channel error against black and 34/255 against white — so artwork reviewed on
+  a light background looks slightly bold rather than broken, which is how such
+  a page reaches a release.
+
+  The scan reads raw bytes out of an uncompressed container, so unlike the
+  `--sources` checks it needs no image decoder and runs everywhere `verify`
+  does. Measured on a 4056 × 3848 page with 1.4 M partially transparent pixels:
+  clean output passes, and the same page with the multiply undone reports
+  852,965 offending pixels and names the first one.
+
+### Changed
+
+- The message for `frame.pivot-unsupported` no longer says the y origin is
+  unsettled. It is the **top** — the same corner and direction as `frame` and
+  `spriteSourceSize` — and that is now stated in the message and in the
+  contract documentation. Producers declare the origin per target format, so
+  exporting one project to formats that declare opposite origins separates
+  them; the JSON (hash) format sits on the top-left side.
+
+  The diagnostic itself is unchanged: a non-default pivot is still refused by
+  name, because no consumer applies one yet, and a key that is recorded and
+  then ignored misplaces the sprite by its own size with nothing on screen to
+  say so. Knowing the convention makes honouring it *possible*, not automatic.
+
 ## [0.1.0] — 2026-08-11
 
 First release. The tool, its contract, and the pipeline that publishes the

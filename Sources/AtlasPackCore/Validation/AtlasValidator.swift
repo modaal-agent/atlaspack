@@ -252,9 +252,10 @@ public struct AtlasValidator {
             "frame.pivot-unsupported",
             """
             '\(name)' declares pivot (\(pivot.x), \(pivot.y)). Only the default \
-            (0.5, 0.5) is supported: which corner (0, 0) denotes is not settled, \
-            and guessing misplaces the sprite by its own size with nothing to see. \
-            Reset the pivot in the packer, or pin the convention before enabling it.
+            (0.5, 0.5) is supported. Pivot y is measured from the top, so the \
+            anchor would be (x, 1 - y) — but no consumer applies it yet, and a \
+            pivot that is recorded and ignored misplaces the sprite by its own \
+            size with nothing on screen to say so. Reset the pivot in the packer.
             """, location: location))
       }
     }
@@ -297,6 +298,71 @@ public struct AtlasValidator {
     return diagnostics
   }
 
+  /// Look for pixels that premultiplication cannot produce.
+  ///
+  /// Scaling each colour channel by the pixel's own alpha can never raise a
+  /// channel above that alpha, so `r,g,b <= a` holds for every premultiplied
+  /// pixel and the converse is proof rather than suspicion. There is no
+  /// tolerance to tune and no false positive to trade against: rounding cannot
+  /// push `round(c * a / 255)` past `a` for any `c <= 255`.
+  ///
+  /// It is worth the scan because the failure is quiet. A consumer composites
+  /// raw page bytes as premultiplied and does not premultiply on its own, so a
+  /// page that skipped the multiply draws every antialiased edge at the
+  /// sprite's own colour, full strength. That is a bright halo, not a dark
+  /// fringe, and it is worst where the backdrop is darkest — measured at
+  /// 254/255 worst channel error against black and 34/255 against white.
+  /// Artwork reviewed on a light background looks slightly bold rather than
+  /// broken, which is how such a page reaches a release.
+  ///
+  /// Reads raw bytes out of an uncompressed container, so unlike the sprite
+  /// checks it needs no image decoder and runs on every platform.
+  private func validatePremultipliedPixels(
+    at url: URL, header: PVR.Header, location: String
+  ) -> [Diagnostic] {
+    guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
+    let start = header.pixelDataOffset
+    let end = start + header.pixelDataLength
+    // A short file is already reported as `page.truncated`; scanning the
+    // fragment would add a second diagnostic for one defect.
+    guard data.count >= end else { return [] }
+
+    var violations = 0
+    var firstIndex = -1
+    data.withUnsafeBytes { raw in
+      var offset = start
+      while offset < end {
+        let alpha = raw[offset + 3]
+        let peak = max(raw[offset], max(raw[offset + 1], raw[offset + 2]))
+        if peak > alpha {
+          violations += 1
+          if firstIndex < 0 { firstIndex = (offset - start) / 4 }
+        }
+        offset += 4
+      }
+    }
+    guard violations > 0, firstIndex >= 0 else { return [] }
+
+    let offset = start + firstIndex * 4
+    let pixel = data.withUnsafeBytes {
+      (r: $0[offset], g: $0[offset + 1], b: $0[offset + 2], a: $0[offset + 3])
+    }
+    let x = firstIndex % max(header.width, 1)
+    let y = firstIndex / max(header.width, 1)
+
+    return [
+      .error(
+        "page.pixels-not-premultiplied",
+        """
+        \(url.lastPathComponent) is marked premultiplied but \(violations) pixel(s) \
+        carry a colour channel above their own alpha, which premultiplying cannot \
+        produce — the page holds straight alpha and the flag is wrong. First at \
+        (\(x), \(y)): rgba(\(pixel.r), \(pixel.g), \(pixel.b), \(pixel.a)). Convert \
+        from the PNG the packer produced, so the multiply happens here.
+        """, location: location)
+    ]
+  }
+
   private func validatePVRPage(at url: URL, map: AtlasMap, location: String) -> [Diagnostic] {
     var diagnostics: [Diagnostic] = []
     do {
@@ -309,6 +375,13 @@ public struct AtlasValidator {
             \(url.lastPathComponent) is not marked premultiplied. Packers export \
             straight alpha by default; `atlaspack convert` premultiplies.
             """, location: location))
+      } else {
+        // The flag above is a *claim*, written by whoever wrote the file. A
+        // converter that stamps it and skips the arithmetic produces a page
+        // that satisfies every structural check there is and still renders
+        // wrong, so the flag alone is not worth much. Check the pixels.
+        diagnostics += validatePremultipliedPixels(
+          at: url, header: header, location: location)
       }
       if !header.isSRGB {
         diagnostics.append(

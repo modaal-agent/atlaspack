@@ -17,6 +17,7 @@ struct ValidatorTests {
     mapName: String = "Test.1.json",
     premultiplied: Bool = true,
     sRGB: Bool = true,
+    pagePixels: [UInt8]? = nil,
     options: ValidationOptions = ValidationOptions(),
     writePage: Bool = true
   ) throws -> [Diagnostic] {
@@ -25,7 +26,7 @@ struct ValidatorTests {
     if writePage {
       try directory.writePage(
         pageName, width: pageWidth, height: pageHeight,
-        premultiplied: premultiplied, sRGB: sRGB)
+        premultiplied: premultiplied, sRGB: sRGB, pixels: pagePixels)
     }
     let mapURL = try directory.write(json, to: mapName)
     let atlases = try AtlasLayout.load(paths: [mapURL])
@@ -143,6 +144,39 @@ struct ValidatorTests {
     #expect(diagnostics.codes().contains("page.straight-alpha"))
   }
 
+  /// The flag is written by whoever wrote the file, so on its own it proves
+  /// nothing. This page passes every other check in the tool.
+  @Test("a page that claims premultiplied and holds straight alpha is rejected")
+  func straightAlphaPixelsUnderAPremultipliedFlagAreRejected() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
+      pageWidth: 64, pageHeight: 64)
+    let diagnostics = try validate(
+      json, pageWidth: 64, pageHeight: 64, premultiplied: true,
+      pagePixels: TemporaryDirectory.rampPixels(width: 64, height: 64, premultiplied: false))
+
+    #expect(diagnostics.codes().contains("page.pixels-not-premultiplied"))
+    // Not the flag check: the flag is set, and that is the point.
+    #expect(!diagnostics.codes().contains("page.straight-alpha"))
+  }
+
+  /// The other half, and the one that would make the check worthless if it
+  /// failed: correctly premultiplied artwork with plenty of partial alpha must
+  /// pass. Rounding cannot push `c * a / 255` above `a`, so there is no
+  /// tolerance here to get wrong.
+  @Test("a genuinely premultiplied page with soft edges passes")
+  func premultipliedPixelsPass() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
+      pageWidth: 64, pageHeight: 64)
+    let diagnostics = try validate(
+      json, pageWidth: 64, pageHeight: 64, premultiplied: true,
+      pagePixels: TemporaryDirectory.rampPixels(width: 64, height: 64, premultiplied: true))
+
+    #expect(!diagnostics.codes().contains("page.pixels-not-premultiplied"))
+    #expect(!diagnostics.hasErrors)
+  }
+
   @Test("a page that is not sRGB is rejected")
   func nonSRGBPageIsRejected() throws {
     let json = MapFixture.json(
@@ -165,8 +199,9 @@ struct ValidatorTests {
     #expect(diagnostics.codes().contains("page.over-ceiling"))
   }
 
-  /// V6 is open: which corner (0,0) denotes is not settled, so a non-default
-  /// pivot is refused by name rather than guessed at.
+  /// The y origin is known — the top — but nothing downstream applies a pivot
+  /// yet, and a key that is recorded and then ignored is the failure this
+  /// refusal exists to prevent. So it is refused by name rather than dropped.
   @Test("a non-default pivot is refused, naming the sprite")
   func nonDefaultPivotIsRefused() throws {
     let json = MapFixture.json(
