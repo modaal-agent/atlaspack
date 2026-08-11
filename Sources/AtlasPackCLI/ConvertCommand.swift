@@ -1,0 +1,236 @@
+// Copyright (c) 2026 Modaal.dev
+// Licensed under the MIT License. See LICENSE file for details.
+
+import AtlasPackCore
+import Foundation
+
+#if canImport(ImageIO)
+  import AtlasPackImaging
+#endif
+
+/// Brings another producer's output onto the contract.
+///
+/// Every non-`pack` path ends at a page plus a map, so this is the main road
+/// rather than a fallback: TexturePacker, free-tex-packer and Aseprite all
+/// produce PNG + JSON (hash), and all three take the same two steps from here.
+/// Premultiplication, sRGB tagging and orientation metadata live here, in one
+/// place that is tested, instead of in each producer's settings dialog.
+enum ConvertCommand {
+  static let known: Set<String> = [
+    "map", "page", "out", "name", "sources", "page-index", "quiet", "no-names",
+  ]
+
+  static func run(_ raw: [String]) throws -> Int32 {
+    let arguments = try Arguments(raw, booleanFlags: ["quiet", "no-names"])
+    try arguments.rejectUnknown(known)
+    Output.quiet = arguments.has("quiet")
+
+    let mapPath = arguments.url("map")
+    let pagePath = arguments.url("page")
+    let outPath = try arguments.requiredURL("out")
+
+    switch (mapPath, pagePath) {
+    case (nil, nil):
+      throw Arguments.UsageError("convert needs --map, --page, or both")
+    case (nil, .some(let page)):
+      try PlatformSupport.requireImaging("convert")
+      return try convertPageOnly(from: page, to: outPath)
+    case (.some(let map), nil):
+      return try convertMapOnly(from: map, to: outPath, arguments: arguments)
+    case (.some(let map), .some(let page)):
+      try PlatformSupport.requireImaging("convert")
+      return try convertAtlas(map: map, page: page, out: outPath, arguments: arguments)
+    }
+  }
+
+  // MARK: - Page only
+
+  private static func convertPageOnly(from input: URL, to output: URL) throws -> Int32 {
+    #if canImport(ImageIO)
+      let outputExtension = output.pathExtension.lowercased()
+      let size: PixelSize
+      switch outputExtension {
+      case "pvr":
+        size = try PageConverter.encodePVR(from: input, to: output)
+        Output.info(
+          "\(input.lastPathComponent) → \(output.lastPathComponent) "
+            + "(\(size.description), premultiplied sRGB RGBA8888)")
+      case "png":
+        size = try PageConverter.decodeToPNG(from: input, to: output)
+        Output.info(
+          "\(input.lastPathComponent) → \(output.lastPathComponent) (\(size.description))")
+      default:
+        throw Arguments.UsageError(
+          "--out must end in .pvr or .png, got '\(output.lastPathComponent)'")
+      }
+      return 0
+    #else
+      _ = (input, output)
+      return 1
+    #endif
+  }
+
+  // MARK: - Map only
+
+  private static func convertMapOnly(
+    from input: URL, to output: URL, arguments: Arguments
+  ) throws -> Int32 {
+    let atlasName =
+      arguments.string("name") ?? input.deletingPathExtension().lastPathComponent
+    let loaded = try loadSourceMaps(from: input, atlasName: atlasName)
+    Output.report(loaded.diagnostics)
+
+    guard loaded.maps.count == 1 else {
+      throw ContractError(
+        input.lastPathComponent,
+        """
+        describes \(loaded.maps.count) pages, so it cannot become one map file. \
+        Convert each page with --page-index.
+        """)
+    }
+    var map = loaded.maps[0]
+    map.meta.image = AtlasLayout.pageFilename(
+      atlas: atlasName, page: try arguments.int("page-index", default: 1))
+    try writeIfChanged(map.encoded(), to: output)
+    Output.info(
+      "\(input.lastPathComponent) → \(output.lastPathComponent) "
+        + "(\(map.entries.count) sprites)")
+    Output.info(
+      "note: no page was given, so nothing was premultiplied and no sourceDigest "
+        + "was recorded. Pass --page and --sources to produce committed artifacts.")
+    return 0
+  }
+
+  // MARK: - The whole atlas
+
+  private static func convertAtlas(
+    map mapURL: URL, page pageURL: URL, out: URL, arguments: Arguments
+  ) throws -> Int32 {
+    #if canImport(ImageIO)
+      let atlasName =
+        arguments.string("name") ?? mapURL.deletingPathExtension().lastPathComponent
+      let pageIndex = try arguments.int("page-index", default: 1)
+
+      let loaded = try loadSourceMaps(from: mapURL, atlasName: atlasName)
+      Output.report(loaded.diagnostics)
+      guard loaded.maps.count == 1 else {
+        throw ContractError(
+          mapURL.lastPathComponent,
+          """
+          describes \(loaded.maps.count) pages but only one --page was given. \
+          Convert each page separately with --page and --page-index.
+          """)
+      }
+      var map = loaded.maps[0]
+
+      try FileManager.default.ensureDirectory(at: out)
+      let outPageURL = out.appendingPathComponent(
+        AtlasLayout.pageFilename(atlas: atlasName, page: pageIndex))
+      let outMapURL = out.appendingPathComponent(
+        AtlasLayout.mapFilename(atlas: atlasName, page: pageIndex))
+
+      let pageSize: PixelSize
+      if pageURL.pathExtension.lowercased() == "pvr" {
+        // Already a container: copy it through, but only if it is the shape the
+        // contract describes.
+        let header = try PVR.readHeader(ofFileAt: pageURL)
+        guard header.premultiplied, header.isSRGB else {
+          throw ContractError(
+            pageURL.lastPathComponent,
+            """
+            is a PVR that is not premultiplied sRGB. Convert from the PNG the \
+            packer produced instead, so premultiplication happens here.
+            """)
+        }
+        try writeIfChanged(try Data(contentsOf: pageURL), to: outPageURL)
+        pageSize = header.size
+      } else {
+        pageSize = try PageConverter.encodePVR(from: pageURL, to: outPageURL)
+      }
+
+      guard pageSize == map.meta.size else {
+        throw ContractError(
+          "",
+          """
+          the map says the page is \(map.meta.size.description) but \
+          \(pageURL.lastPathComponent) is \(pageSize.description). They are not \
+          a matching pair.
+          """)
+      }
+
+      var digest: String?
+      if let sourcesDirectory = arguments.url("sources") {
+        digest = try SourceDigest.compute(forDirectory: sourcesDirectory)
+      }
+
+      map.meta.app = ContractVersion.writerName
+      map.meta.version = ContractVersion.current
+      map.meta.image = outPageURL.lastPathComponent
+      map.meta.format = "RGBA8888"
+      map.meta.modaal = ModaalMeta(
+        premultiplied: true,
+        colorSpace: "sRGB",
+        sourceDigest: digest,
+        page: pageIndex,
+        atlas: atlasName)
+      try writeIfChanged(map.encoded(), to: outMapURL)
+
+      Output.info(
+        """
+        converted \(map.entries.count) sprites \
+        (\(map.entries.filter { $0.frame.rotated }.count) rotated, \
+        \(map.entries.filter { $0.frame.trimmed }.count) trimmed)
+          \(outPageURL.lastPathComponent) — \(pageSize.description), \
+        \(Output.formatBytes(pageSize.area * 4)) decoded
+          \(outMapURL.lastPathComponent)
+        """)
+
+      if !arguments.has("no-names") {
+        let namesURL = out.appendingPathComponent(
+          AtlasLayout.namesFilename(atlas: atlasName))
+        let source = try NameEnumGenerator().generate(
+          atlasName: atlasName, spriteNames: map.names)
+        try writeIfChanged(Data(source.utf8), to: namesURL)
+        Output.info("  \(namesURL.lastPathComponent)")
+      }
+
+      if digest == nil {
+        Output.info(
+          "note: no --sources given, so no sourceDigest was recorded and drift "
+            + "between the artwork and this page cannot be detected later.")
+      }
+
+      let atlas = try AtlasLayout.load(paths: [outMapURL])
+      let diagnostics = AtlasValidator().validate(
+        atlas[0], sourcesDirectory: arguments.url("sources"), probe: ImageIOSpriteProbe())
+      if Output.report(diagnostics, header: "verify:") { return 1 }
+      return 0
+    #else
+      _ = (mapURL, pageURL, out, arguments)
+      return 1
+    #endif
+  }
+
+  // MARK: - Input
+
+  private static func loadSourceMaps(
+    from url: URL, atlasName: String
+  ) throws -> (maps: [AtlasMap], diagnostics: [Diagnostic]) {
+    switch url.pathExtension.lowercased() {
+    case "plist":
+      let pages = try PlistMapConverter.convert(plistAt: url, atlasName: atlasName)
+      return (pages.map(\.map), pages.flatMap(\.diagnostics))
+    case "json":
+      let data = try Data(contentsOf: url)
+      do {
+        return ([try AtlasMap.decode(data)], [])
+      } catch let error as ContractError {
+        throw ContractError(url.lastPathComponent, error.description)
+      }
+    default:
+      throw Arguments.UsageError(
+        "--map must be a .json (hash) export or an APPL .plist, got "
+          + "'\(url.lastPathComponent)'")
+    }
+  }
+}

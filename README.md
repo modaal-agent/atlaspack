@@ -1,0 +1,223 @@
+# atlaspack
+
+Sprite-atlas packer and validator for SpriteKit projects.
+
+It does four things: packs a directory of PNGs into a page and a name map,
+converts another packer's output onto the same contract, validates committed
+artifacts against that contract and against the artwork they came from, and
+generates the Swift enum that names every sprite.
+
+```sh
+atlaspack pack Art/Backgrounds --out Resources/Atlases
+atlaspack verify Resources/Atlases --sources Art/Backgrounds
+```
+
+## The contract is the point
+
+The real deliverable is not this tool — it is the **name map format**. One JSON
+file per page, sitting next to the page, a subset of the TexturePacker
+JSON (hash) format that free-tex-packer and Aseprite also emit:
+
+```json
+{
+  "frames": {
+    "cbg_big_r": {
+      "frame": { "x": 1601, "y": 3537, "w": 44, "h": 380 },
+      "rotated": true,
+      "trimmed": false,
+      "spriteSourceSize": { "x": 0, "y": 0, "w": 44, "h": 380 },
+      "sourceSize": { "w": 44, "h": 380 }
+    }
+  },
+  "meta": {
+    "app": "atlaspack",
+    "version": "1.0",
+    "image": "Backgrounds.1.pvr",
+    "format": "RGBA8888",
+    "size": { "w": 4056, "h": 3848 },
+    "scale": "1",
+    "modaal": {
+      "atlas": "Backgrounds",
+      "page": 1,
+      "premultiplied": true,
+      "colorSpace": "sRGB",
+      "sourceDigest": "sha256:…"
+    }
+  }
+}
+```
+
+Because the format is fixed and tool-agnostic, the packer is a reversible
+choice: a licensed TexturePacker, this tool, or an OSS packer all produce
+something the loader reads without knowing which ran.
+
+### The one rule everything turns on
+
+For `rotated: true`, `frame.w`/`frame.h` stay in **source** orientation while
+the sprite occupies the **transposed** rect on the page:
+
+```
+sheet rect = rotated ? (x, y, w: frame.h, h: frame.w)
+                     : (x, y, w: frame.w, h: frame.h)
+```
+
+Read it the other way and a perfectly good 136-sprite export reports 17
+overlapping pairs and 2 frames past the page edge. That happened; the export
+was fine and the checker was wrong. Every bounds, overlap and coverage
+computation in this codebase goes through one `sheetRect` property so there is
+exactly one place to get it right, and it is pinned by a test using the real
+measured frame.
+
+### Rules worth knowing
+
+| Rule | Why |
+| --- | --- |
+| Names normalize to extensionless; both forms accepted | TexturePacker's `trimSpriteNames` is **off** by default, so requiring extensionless would reject its own default output. |
+| Rotation and trimming are **supported** | Both are real space wins, and the loader vends a configured node rather than a bare texture so callers never learn a sprite was rotated. |
+| Identical rects are legal; partial overlap is an error | `autoAliasEnabled` defaults on and collapses duplicate sprites onto one rect under several names. |
+| Unknown `meta`/frame keys ignored; unknown `meta.modaal` keys an error | Producers stamp their own extras. `meta.modaal` is ours, so a typo in it is a real mistake. |
+| `pivot` is **known**, never ignored | Enabling *Write pivot points* adds `pivot` to every frame. A non-default pivot that is silently dropped misplaces the sprite by its own size, in a map that passes every other check. |
+| Pages are numbered from 1, names unique across all of them | An atlas is an ordered set of `(page, map)` pairs. |
+
+## Subcommands
+
+| | What it does |
+| --- | --- |
+| `pack` | Sprites → page + map + name enum. Flat, unrotated, untrimmed, single page. |
+| `convert` | Another packer's PNG + JSON (or a legacy APPL plist) → premultiplied PVR + contract map. |
+| `verify` | Checks artifacts against the contract, and with `--sources` against the artwork. Exits non-zero on error. |
+| `names` | Emits `enum <Atlas>Sprite: String, CaseIterable`. `--check` reports drift without writing. |
+
+`pack` and `convert` need macOS — they decode images through ImageIO.
+**`verify` and `names` run anywhere**, which is what lets CI catch drift on a
+machine that could never pack.
+
+### Produce a subset, consume the superset
+
+`pack` writes only flat, unrotated, untrimmed, single-page atlases. `verify`,
+`names` and the loader handle **everything the contract allows**, because
+TexturePacker will emit it. That asymmetry keeps this tool small without
+capping what a real project can ship: outgrowing `pack` is a settings change in
+TexturePacker, not a migration.
+
+The measured cost is smaller than expected. On 136 sprites of real shipped
+artwork:
+
+| | Page | Coverage | Resident |
+| --- | --- | ---: | ---: |
+| TexturePacker, squared, no rotation | 4096 × 4096 | 89.7% | 64.00 MiB |
+| **`atlaspack pack`** (no rotation) | 3900 × 4096 | 94.2% | **60.94 MiB** |
+| TexturePacker, rotation + trim | 4056 × 3848 | 96.4% | 59.54 MiB |
+
+Most of the win attributed to rotation was really dropping the squared
+constraint. Rotation itself is worth about 1.4 MiB here — still real, still
+free if you have a licence, and still not worth teaching this packer to do yet.
+
+## Using it
+
+### As a package dependency
+
+Take the package by URL, pinned to a tag, and drive it from a script:
+
+```swift
+.package(url: "https://github.com/modaal-agent/atlaspack.git", from: "0.1.0")
+```
+
+```sh
+# Scripts/pack-atlases.sh — this script *is* the versioned packer config,
+# replacing the un-versioned .tps files an artist would otherwise pass around.
+swift run --package-path "$TOOLS" atlaspack pack Art/Backgrounds \
+  --out Sources/Resources/Atlases --name Backgrounds
+```
+
+The page, the map and the generated enum are all **committed**. A fresh
+checkout builds and runs with no packer present on any platform; `atlaspack` is
+needed only to *change* the artwork.
+
+### As a prebuilt binary
+
+Each tagged release publishes a `.zip` containing a bare universal macOS
+binary (arm64 + x86_64), together with the archive's SHA-256. Drop it on
+`PATH` and skip the package resolution and compile — useful for a toolchain
+that wants the tool available without building it. It is the same tool at the
+same version, never a different implementation, so a build that pins the
+package and a machine that carries the binary agree by construction.
+
+### The TexturePacker recipe
+
+One required setting: **data format JSON (hash)**. Then:
+
+```sh
+atlaspack convert --map sheet.json --page sheet.png \
+  --out Resources/Atlases --name Backgrounds --sources Art/Backgrounds
+```
+
+Rotation on, multipack with an `{n}` placeholder, and trim mode **`Trim`** are
+recommended. **Never `Crop`** — `Trim` removes the transparent margin and
+records it so the sprite's authored bounds can be restored; `Crop` removes it
+and records *nothing*, so sprites silently change size, asymmetrically, with no
+trace in the map. Three sprites shipped 1–2 px smaller than the artist drew
+them that way. `verify --sources` catches it.
+
+## What `verify` can and cannot see
+
+It reads **artifacts only** — maps, pages, and the sprites in `Art/<Atlas>/`.
+It never reads a `.tps` or any other packer project file: a checkout frequently
+will not have one, and a project file has been measured disagreeing with the
+export sitting beside it. Being explicit about
+the split keeps `verify` from implying coverage it does not have.
+
+| Hazard | Caught? |
+| --- | --- |
+| Encrypted sheet (content protection) | ✅ the page is neither PNG nor PVR |
+| Non-default `pivot` | ✅ refused by name |
+| `scale != 1`, or any resampling | ✅ `sourceSize` disagrees with the file |
+| `Crop` instead of `Trim` | ✅ with `--sources` |
+| Trim threshold eating soft edges | ✅ with `--sources`, on macOS |
+| Page over the size ceiling | ✅ |
+| Stale artwork vs committed page | ✅ via `sourceDigest` |
+| Wasteful squared / power-of-two page | ⚠️ warning only |
+| Debug outlines drawn into the page | ❌ structurally perfect, visually wrong |
+| A stray normal-map sheet | ❌ nothing references it |
+| Multipack enabled without `{n}` | ❌ latent until an atlas outgrows a page |
+
+## Building
+
+```sh
+swift build
+swift test
+```
+
+No third-party dependencies, deliberately: consuming projects take this
+package by URL and pre-warm it from their run script, so every dependency would
+be a clone and a compile on somebody's first build. SHA-256, JSON and argument
+parsing are all in-tree and small. The SHA-256 is pinned against the NIST
+vectors; the JSON parser exists because `JSONSerialization` bridges `1` to
+`true` through `NSNumber`, and this contract has a `rotated` boolean sitting
+next to integer geometry.
+
+`AtlasPackCore` may import **Foundation and nothing else** — CI enforces it,
+because that constraint is the only reason `verify` runs where it is needed
+most.
+
+## Layout
+
+```
+Sources/
+  AtlasPackCore/       portable: contract, geometry, validation, containers,
+                       SHA-256, name generation
+  AtlasPackImaging/    macOS-only: ImageIO decode/encode, premultiply, MaxRects
+  AtlasPackCLI/        the four subcommands
+Scripts/
+  make-fixture-artwork.py   dependency-free fixture generator, for smoke tests
+```
+
+Contributing rules — including the ones that are not obvious, like why the
+portable module may not import ImageIO and why `verify` never reads a `.tps` —
+are in [CONTRIBUTING.md](CONTRIBUTING.md). Release history and the measurements
+behind the decisions are in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+MIT ([LICENSE](LICENSE)), copyright Modaal.dev. Contributions are inbound =
+outbound; there is no CLA.

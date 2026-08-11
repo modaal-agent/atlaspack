@@ -1,0 +1,100 @@
+// Copyright (c) 2026 Modaal.dev
+// Licensed under the MIT License. See LICENSE file for details.
+
+#if canImport(ImageIO)
+
+  import AtlasPackCore
+  import Foundation
+
+  @testable import AtlasPackImaging
+
+  struct TemporaryDirectory {
+    let url: URL
+
+    init(_ name: String = "atlaspack-imaging-tests") throws {
+      url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("\(name)-\(UUID().uuidString)")
+      try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    func cleanUp() { try? FileManager.default.removeItem(at: url) }
+
+    func file(_ name: String) -> URL { url.appendingPathComponent(name) }
+
+    func subdirectory(_ name: String) throws -> URL {
+      let target = file(name)
+      try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+      return target
+    }
+  }
+
+  enum SpriteFactory {
+    /// A distinctive opaque pattern: every pixel differs from its neighbours in
+    /// all three channels, and the pattern is not symmetric in either axis — so
+    /// a flip, a transposition or an off-by-one placement all show up as a
+    /// mismatch rather than passing by luck.
+    ///
+    /// Alpha is 0 or 255 only. Premultiplication is exact at both, so a
+    /// PNG round trip is lossless and comparisons can demand equality rather
+    /// than a tolerance.
+    static func pattern(width: Int, height: Int, seed: Int) -> RGBAImage {
+      var image = RGBAImage(width: width, height: height)
+      for y in 0..<height {
+        for x in 0..<width {
+          let offset = image.byteOffset(x: x, y: y)
+          image.pixels[offset] = UInt8((x &* 7 &+ seed &* 31) % 251)
+          image.pixels[offset + 1] = UInt8((y &* 13 &+ seed &* 17) % 241)
+          image.pixels[offset + 2] = UInt8((x &+ y &* 3 &+ seed) % 239)
+          image.pixels[offset + 3] = 255
+        }
+      }
+      return image
+    }
+
+    /// The same pattern inset inside a fully transparent margin — the shape a
+    /// trimming packer is meant to notice.
+    static func patternWithMargin(
+      contentWidth: Int,
+      contentHeight: Int,
+      margin: (left: Int, top: Int, right: Int, bottom: Int),
+      seed: Int
+    ) -> RGBAImage {
+      let width = contentWidth + margin.left + margin.right
+      let height = contentHeight + margin.top + margin.bottom
+      var image = RGBAImage(width: width, height: height)
+      let content = pattern(width: contentWidth, height: contentHeight, seed: seed)
+      image.blit(content, x: margin.left, y: margin.top)
+      return image
+    }
+
+    @discardableResult
+    static func write(_ image: RGBAImage, named name: String, to directory: URL) throws
+      -> URL
+    {
+      let url = directory.appendingPathComponent("\(name).png")
+      try image.writePNG(to: url)
+      return url
+    }
+  }
+
+  extension Array where Element == Diagnostic {
+    func codes(_ severity: Diagnostic.Severity? = nil) -> Set<String> {
+      Set(lazy.filter { severity == nil || $0.severity == severity! }.map(\.code))
+    }
+  }
+
+  extension RGBAImage {
+    /// Mean absolute per-channel difference, the same measure the node harness
+    /// used. Zero means byte-identical.
+    func meanChannelDifference(from other: RGBAImage) -> Double {
+      guard width == other.width, height == other.height else { return .infinity }
+      guard !pixels.isEmpty else { return 0 }
+      var total = 0
+      for index in pixels.indices {
+        total += abs(Int(pixels[index]) - Int(other.pixels[index]))
+      }
+      return Double(total) / Double(pixels.count)
+    }
+  }
+
+#endif

@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS — build and test everything
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: swift build --build-tests
+
+      - name: Test
+        run: swift test
+
+      - name: Pack, verify and regenerate names end to end
+        run: |
+          set -euo pipefail
+          swift build -c release
+          BIN=".build/release/atlaspack"
+
+          # Artwork generated from scratch, so the smoke test depends on no
+          # committed binaries.
+          python3 Scripts/make-fixture-artwork.py sprites /tmp/smoke/Art 10
+
+          "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/Atlases --name Smoke
+          "$BIN" verify /tmp/smoke/Atlases --sources /tmp/smoke/Art
+          "$BIN" names /tmp/smoke/Atlases --check
+
+          # Determinism: the same artwork must produce the same bytes.
+          "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/Atlases2 --name Smoke --quiet
+          for f in Smoke.1.pvr Smoke.1.json SmokeSprite.swift; do
+            cmp "/tmp/smoke/Atlases/$f" "/tmp/smoke/Atlases2/$f"
+          done
+          echo "pack is deterministic"
+
+  linux:
+    name: Linux — verify runs without Apple frameworks
+    runs-on: ubuntu-latest
+    container: swift:6.1
+    # Container jobs get `sh -e {0}` rather than the hosted runner's bash, and
+    # dash has no `pipefail` — `set -euo pipefail` dies on line 1 with "Illegal
+    # option". bash is in the image (5.2), it just is not what Actions picks.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # The Swift Linux image ships no Python, and the fixture generator is
+      # standard-library-only by design.
+      - name: Install python3
+        run: apt-get update -qq && apt-get install -y -qq python3
+
+      # The point of this job. `verify` is the only subcommand a Linux runner
+      # can run, and it stays that way only if something actually builds it
+      # somewhere without ImageIO.
+      - name: Build
+        run: swift build --build-tests
+
+      - name: Test
+        run: swift test
+
+      - name: verify works, pack says why it cannot
+        run: |
+          set -euo pipefail
+          swift build -c release
+          BIN=".build/release/atlaspack"
+          "$BIN" version
+
+          python3 Scripts/make-fixture-artwork.py atlas /tmp/atlas Smoke
+          "$BIN" verify /tmp/atlas --min-coverage 0.1
+          "$BIN" names /tmp/atlas --out /tmp/atlas/SmokeSprite.swift
+          grep -q 'enum SmokeSprite' /tmp/atlas/SmokeSprite.swift
+
+          # pack must fail with an explanation, not a crash or a wrong answer.
+          if "$BIN" pack /tmp/atlas --out /tmp/out 2>/tmp/err; then
+            echo "pack unexpectedly succeeded without ImageIO" >&2
+            exit 1
+          fi
+          grep -qi 'needs macOS' /tmp/err
+          echo "pack refused cleanly on Linux"
+
+  format:
+    name: Lint
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - name: No Apple frameworks in the portable module
+        run: |
+          set -euo pipefail
+          # AtlasPackCore must import nothing but Foundation, or `verify` stops
+          # being runnable where it is needed most.
+          if grep -rn '^ *import ' Sources/AtlasPackCore \
+              | grep -v 'import Foundation$'; then
+            echo "AtlasPackCore may only import Foundation" >&2
+            exit 1
+          fi
+          echo "AtlasPackCore imports Foundation only"

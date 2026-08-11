@@ -1,0 +1,434 @@
+// Copyright (c) 2026 Modaal.dev
+// Licensed under the MIT License. See LICENSE file for details.
+
+import Foundation
+import Testing
+
+@testable import AtlasPackCore
+
+@Suite("The validator")
+struct ValidatorTests {
+  /// Builds an atlas on disk and validates it.
+  private func validate(
+    _ json: String,
+    pageWidth: Int,
+    pageHeight: Int,
+    pageName: String = "Test.1.pvr",
+    mapName: String = "Test.1.json",
+    premultiplied: Bool = true,
+    sRGB: Bool = true,
+    options: ValidationOptions = ValidationOptions(),
+    writePage: Bool = true
+  ) throws -> [Diagnostic] {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+    if writePage {
+      try directory.writePage(
+        pageName, width: pageWidth, height: pageHeight,
+        premultiplied: premultiplied, sRGB: sRGB)
+    }
+    let mapURL = try directory.write(json, to: mapName)
+    let atlases = try AtlasLayout.load(paths: [mapURL])
+    return AtlasValidator(options: options).validate(atlases[0])
+  }
+
+  @Test("a clean atlas produces no errors")
+  func cleanAtlasPasses() throws {
+    let json = MapFixture.json(
+      sprites: [
+        MapFixture.Sprite("a", x: 0, y: 0, w: 32, h: 32),
+        MapFixture.Sprite("b", x: 32, y: 0, w: 32, h: 32),
+      ],
+      pageWidth: 64, pageHeight: 32)
+    let diagnostics = try validate(json, pageWidth: 64, pageHeight: 32)
+    #expect(!diagnostics.hasErrors)
+  }
+
+  /// The rotation regression, as a test: this map is **valid**, and a validator
+  /// that forgets to transpose rotated frames reports it as broken.
+  @Test("a rotated frame at the page edge is not out of bounds")
+  func rotatedFrameNearEdgeIsValid() throws {
+    // 44×380 rotated, occupying 380×44 ending at y = 3581 on a 3848-tall page.
+    // Read untransposed it would end at 3917 — 69 px past the edge.
+    let json = MapFixture.json(
+      sprites: [
+        MapFixture.Sprite("cbg_big_r", x: 1601, y: 3537, w: 44, h: 380, rotated: true)
+      ],
+      pageWidth: 4056, pageHeight: 3848)
+    let diagnostics = try validate(json, pageWidth: 4056, pageHeight: 3848)
+    #expect(!diagnostics.codes().contains("frame.out-of-bounds"))
+    #expect(!diagnostics.hasErrors)
+  }
+
+  /// The other half of the same mistake: two rotated frames that are adjacent
+  /// when read correctly, and overlapping when read naively.
+  @Test("adjacent rotated frames are not overlapping")
+  func adjacentRotatedFramesDoNotOverlap() throws {
+    let json = MapFixture.json(
+      sprites: [
+        MapFixture.Sprite("a", x: 0, y: 0, w: 20, h: 100, rotated: true),
+        MapFixture.Sprite("b", x: 0, y: 20, w: 20, h: 100, rotated: true),
+      ],
+      pageWidth: 128, pageHeight: 128)
+    let diagnostics = try validate(json, pageWidth: 128, pageHeight: 128)
+    #expect(!diagnostics.codes().contains("frame.overlap"))
+  }
+
+  @Test("a genuinely out-of-bounds frame is caught")
+  func outOfBoundsIsCaught() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 100, y: 0, w: 40, h: 10)],
+      pageWidth: 128, pageHeight: 128)
+    let diagnostics = try validate(json, pageWidth: 128, pageHeight: 128)
+    #expect(diagnostics.codes().contains("frame.out-of-bounds"))
+  }
+
+  @Test("partial overlap is an error")
+  func partialOverlapIsCaught() throws {
+    let json = MapFixture.json(
+      sprites: [
+        MapFixture.Sprite("a", x: 0, y: 0, w: 20, h: 20),
+        MapFixture.Sprite("b", x: 10, y: 10, w: 20, h: 20),
+      ],
+      pageWidth: 128, pageHeight: 128)
+    let diagnostics = try validate(json, pageWidth: 128, pageHeight: 128)
+    #expect(diagnostics.codes().contains("frame.overlap"))
+  }
+
+  /// `autoAliasEnabled` defaults on in TexturePacker and collapses duplicate
+  /// sprites onto one rect under several names. A flat "frames must not
+  /// overlap" rule would have banned a real space win.
+  @Test("identical rects are aliases and legal")
+  func identicalRectsAreAliases() throws {
+    let json = MapFixture.json(
+      sprites: [
+        MapFixture.Sprite("button", x: 0, y: 0, w: 20, h: 20),
+        MapFixture.Sprite("button_copy", x: 0, y: 0, w: 20, h: 20),
+      ],
+      pageWidth: 128, pageHeight: 128)
+    let diagnostics = try validate(json, pageWidth: 128, pageHeight: 128)
+    #expect(!diagnostics.codes().contains("frame.overlap"))
+    #expect(!diagnostics.hasErrors)
+  }
+
+  @Test("a page whose real size differs from the map is caught")
+  func pageSizeMismatchIsCaught() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
+      pageWidth: 64, pageHeight: 64)
+    // The map says 64×64; the file on disk is 32×32.
+    let diagnostics = try validate(json, pageWidth: 32, pageHeight: 32)
+    #expect(diagnostics.codes().contains("page.size-mismatch"))
+  }
+
+  @Test("a missing page file is caught")
+  func missingPageIsCaught() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
+      pageWidth: 64, pageHeight: 64)
+    let diagnostics = try validate(
+      json, pageWidth: 64, pageHeight: 64, writePage: false)
+    #expect(diagnostics.codes().contains("page.missing"))
+  }
+
+  /// Packers export straight alpha by default, so this is the normal input to
+  /// `convert` rather than an edge case.
+  @Test("a straight-alpha page is rejected")
+  func straightAlphaPageIsRejected() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
+      pageWidth: 64, pageHeight: 64)
+    let diagnostics = try validate(
+      json, pageWidth: 64, pageHeight: 64, premultiplied: false)
+    #expect(diagnostics.codes().contains("page.straight-alpha"))
+  }
+
+  @Test("a page that is not sRGB is rejected")
+  func nonSRGBPageIsRejected() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
+      pageWidth: 64, pageHeight: 64)
+    let diagnostics = try validate(json, pageWidth: 64, pageHeight: 64, sRGB: false)
+    #expect(diagnostics.codes().contains("page.color-space"))
+  }
+
+  @Test("a page over the ceiling is rejected")
+  func oversizedPageIsRejected() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
+      pageWidth: 8192, pageHeight: 64)
+    var options = ValidationOptions()
+    options.maxPageDimension = 4096
+    // Skip writing a 2 GB page; the size rule fires on the map alone.
+    let diagnostics = try validate(
+      json, pageWidth: 8192, pageHeight: 64, options: options, writePage: false)
+    #expect(diagnostics.codes().contains("page.over-ceiling"))
+  }
+
+  /// V6 is open: which corner (0,0) denotes is not settled, so a non-default
+  /// pivot is refused by name rather than guessed at.
+  @Test("a non-default pivot is refused, naming the sprite")
+  func nonDefaultPivotIsRefused() throws {
+    let json = MapFixture.json(
+      sprites: [
+        MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8, pivot: (x: 0.5, y: 0.5)),
+        MapFixture.Sprite("popup_bg", x: 16, y: 0, w: 8, h: 8, pivot: (x: 0, y: 0)),
+      ],
+      pageWidth: 64, pageHeight: 64)
+    let diagnostics = try validate(json, pageWidth: 64, pageHeight: 64)
+    let pivot = diagnostics.first(code: "frame.pivot-unsupported")
+    #expect(pivot != nil)
+    #expect(pivot?.message.contains("popup_bg") == true)
+    // The default pivot is silent — it needs no handling.
+    #expect(diagnostics.filter { $0.code == "frame.pivot-unsupported" }.count == 1)
+  }
+
+  @Test("a scale other than 1 is rejected")
+  func scaleIsRejected() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
+      pageWidth: 64, pageHeight: 64, scale: "0.5")
+    let diagnostics = try validate(json, pageWidth: 64, pageHeight: 64)
+    #expect(diagnostics.codes().contains("meta.scale"))
+  }
+
+  @Test("raw producer output is told to run convert")
+  func rawOutputIsFlagged() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
+      pageWidth: 64, pageHeight: 64, includeModaal: false)
+    let diagnostics = try validate(json, pageWidth: 64, pageHeight: 64)
+    #expect(diagnostics.codes().contains("meta.modaal.missing"))
+
+    var lenient = ValidationOptions()
+    lenient.requireModaalMeta = false
+    let allowed = try validate(json, pageWidth: 64, pageHeight: 64, options: lenient)
+    #expect(!allowed.codes().contains("meta.modaal.missing"))
+  }
+
+  @Test("an untrimmed frame carrying a trim offset is rejected")
+  func untrimmedOffsetIsRejected() throws {
+    let json = MapFixture.json(
+      sprites: [
+        MapFixture.Sprite(
+          "a", x: 0, y: 0, w: 8, h: 8, trimmed: false,
+          sourceSize: (w: 12, h: 12), spriteSourceSize: (x: 2, y: 2, w: 8, h: 8))
+      ],
+      pageWidth: 64, pageHeight: 64)
+    let diagnostics = try validate(json, pageWidth: 64, pageHeight: 64)
+    #expect(diagnostics.codes().contains("frame.untrimmed-offset"))
+  }
+
+  @Test("a trim rect outside its own source bounds is rejected")
+  func trimOutOfBoundsIsRejected() throws {
+    let json = MapFixture.json(
+      sprites: [
+        MapFixture.Sprite(
+          "a", x: 0, y: 0, w: 8, h: 8, trimmed: true,
+          sourceSize: (w: 10, h: 10), spriteSourceSize: (x: 5, y: 5, w: 8, h: 8))
+      ],
+      pageWidth: 64, pageHeight: 64)
+    let diagnostics = try validate(json, pageWidth: 64, pageHeight: 64)
+    #expect(diagnostics.codes().contains("frame.trim-out-of-bounds"))
+  }
+
+  @Test("a trimmed sprite is valid when its geometry is consistent")
+  func consistentTrimPasses() throws {
+    let json = MapFixture.json(
+      sprites: [
+        MapFixture.Sprite(
+          "a", x: 0, y: 0, w: 6, h: 6, trimmed: true,
+          sourceSize: (w: 10, h: 10), spriteSourceSize: (x: 2, y: 3, w: 6, h: 6))
+      ],
+      pageWidth: 64, pageHeight: 64)
+    let diagnostics = try validate(json, pageWidth: 64, pageHeight: 64)
+    #expect(!diagnostics.hasErrors)
+  }
+
+  @Test("names must be unique across an atlas's pages")
+  func duplicateNamesAcrossPagesAreRejected() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+
+    for page in 1...2 {
+      try directory.writePage("Test.\(page).pvr", width: 64, height: 64)
+      let json = MapFixture.json(
+        sprites: [MapFixture.Sprite("shared", x: 0, y: 0, w: 8, h: 8)],
+        pageWidth: 64, pageHeight: 64,
+        image: "Test.\(page).pvr", page: page)
+      try directory.write(json, to: "Test.\(page).json")
+    }
+
+    let atlases = try AtlasLayout.load(paths: [directory.url])
+    let diagnostics = AtlasValidator().validate(atlases[0])
+    #expect(diagnostics.codes().contains("atlas.duplicate-name"))
+  }
+
+  @Test("a multi-page atlas with distinct names is valid")
+  func multiPageAtlasPasses() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+
+    for page in 1...2 {
+      try directory.writePage("Test.\(page).pvr", width: 64, height: 64)
+      let json = MapFixture.json(
+        sprites: [MapFixture.Sprite("sprite\(page)", x: 0, y: 0, w: 60, h: 60)],
+        pageWidth: 64, pageHeight: 64,
+        image: "Test.\(page).pvr", page: page)
+      try directory.write(json, to: "Test.\(page).json")
+    }
+
+    let atlases = try AtlasLayout.load(paths: [directory.url])
+    #expect(atlases.count == 1)
+    #expect(atlases[0].pages.count == 2)
+    #expect(!AtlasValidator().validate(atlases[0]).hasErrors)
+  }
+
+  @Test("a gap in page numbering is caught")
+  func pageGapIsCaught() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+
+    for page in [1, 3] {
+      try directory.writePage("Test.\(page).pvr", width: 64, height: 64)
+      let json = MapFixture.json(
+        sprites: [MapFixture.Sprite("sprite\(page)", x: 0, y: 0, w: 60, h: 60)],
+        pageWidth: 64, pageHeight: 64,
+        image: "Test.\(page).pvr", page: page)
+      try directory.write(json, to: "Test.\(page).json")
+    }
+
+    let atlases = try AtlasLayout.load(paths: [directory.url])
+    let diagnostics = AtlasValidator().validate(atlases[0])
+    #expect(diagnostics.codes().contains("atlas.page-index"))
+  }
+
+  @Test("low coverage is a warning, never an error")
+  func lowCoverageWarns() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
+      pageWidth: 256, pageHeight: 256)
+    let diagnostics = try validate(json, pageWidth: 256, pageHeight: 256)
+    #expect(diagnostics.codes(.warning).contains("page.low-coverage"))
+    #expect(!diagnostics.hasErrors)
+  }
+
+  @Test("without --sources, the checks that need artwork say they did not run")
+  func missingSourcesIsStated() throws {
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 60, h: 60)],
+      pageWidth: 64, pageHeight: 64)
+    let diagnostics = try validate(json, pageWidth: 64, pageHeight: 64)
+    #expect(diagnostics.codes(.note).contains("sources.not-checked"))
+  }
+}
+
+@Suite("Source drift")
+struct SourceDigestTests {
+  @Test("a digest changes when any source byte changes")
+  func digestTracksContent() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+
+    try directory.write("one", to: "art/a.png")
+    try directory.write("two", to: "art/b.png")
+    let art = directory.file("art")
+
+    let first = try SourceDigest.compute(forDirectory: art)
+    #expect(first.hasPrefix("sha256:"))
+    #expect(try SourceDigest.compute(forDirectory: art) == first)
+
+    try directory.write("two!", to: "art/b.png")
+    #expect(try SourceDigest.compute(forDirectory: art) != first)
+  }
+
+  @Test("a digest changes when a sprite is added or renamed")
+  func digestTracksNames() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+    try directory.write("one", to: "art/a.png")
+    let art = directory.file("art")
+    let before = try SourceDigest.compute(forDirectory: art)
+
+    try directory.write("one", to: "art/c.png")
+    let afterAdd = try SourceDigest.compute(forDirectory: art)
+    #expect(afterAdd != before)
+
+    try FileManager.default.removeItem(at: directory.file("art/c.png"))
+    try directory.write("one", to: "art/renamed.png")
+    #expect(try SourceDigest.compute(forDirectory: art) != afterAdd)
+  }
+
+  /// A `.DS_Store` must not be able to invalidate an atlas.
+  @Test("non-image files do not affect the digest")
+  func ignoresNonImages() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+    try directory.write("one", to: "art/a.png")
+    let art = directory.file("art")
+    let before = try SourceDigest.compute(forDirectory: art)
+
+    try directory.write("junk", to: "art/notes.txt")
+    #expect(try SourceDigest.compute(forDirectory: art) == before)
+  }
+
+  @Test("sprites in subdirectories keep their relative names")
+  func subdirectoriesBecomePaths() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+    try directory.write("x", to: "art/ui/button.png")
+    let sources = try SourceDigest.sources(in: directory.file("art"))
+    #expect(sources.map(\.name) == ["ui/button"])
+  }
+
+  @Test("two files naming the same sprite are an error")
+  func extensionCollisionIsRejected() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+    try directory.write("x", to: "art/hero.png")
+    try directory.write("y", to: "art/hero.jpg")
+    #expect(throws: ContractError.self) {
+      try SourceDigest.sources(in: directory.file("art"))
+    }
+  }
+
+  @Test("drift between artwork and a committed atlas is reported")
+  func driftIsReported() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+    try directory.write("original", to: "art/a.png")
+    let art = directory.file("art")
+    let digest = try SourceDigest.compute(forDirectory: art)
+
+    try directory.writePage("Test.1.pvr", width: 64, height: 64)
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 60, h: 60)],
+      pageWidth: 64, pageHeight: 64, digest: digest)
+    let mapURL = try directory.write(json, to: "Test.1.json")
+
+    let atlases = try AtlasLayout.load(paths: [mapURL])
+    let clean = AtlasValidator().validate(atlases[0], sourcesDirectory: art)
+    #expect(!clean.codes().contains("sources.drift"))
+
+    try directory.write("edited", to: "art/a.png")
+    let dirty = AtlasValidator().validate(atlases[0], sourcesDirectory: art)
+    #expect(dirty.codes().contains("sources.drift"))
+  }
+
+  @Test("an atlas with no digest says drift cannot be detected")
+  func absentDigestWarns() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+    try directory.write("original", to: "art/a.png")
+    try directory.writePage("Test.1.pvr", width: 64, height: 64)
+    let json = MapFixture.json(
+      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 60, h: 60)],
+      pageWidth: 64, pageHeight: 64, digest: nil)
+    let mapURL = try directory.write(json, to: "Test.1.json")
+
+    let atlases = try AtlasLayout.load(paths: [mapURL])
+    let diagnostics = AtlasValidator().validate(
+      atlases[0], sourcesDirectory: directory.file("art"))
+    #expect(diagnostics.codes(.warning).contains("sources.no-digest"))
+  }
+}

@@ -1,0 +1,88 @@
+// Copyright (c) 2026 Modaal.dev
+// Licensed under the MIT License. See LICENSE file for details.
+
+import AtlasPackCore
+import Foundation
+
+#if canImport(ImageIO)
+  import AtlasPackImaging
+#endif
+
+/// The validator, and the subcommand `run_tests.sh` calls.
+///
+/// It takes **artifacts only** — maps, pages, and the sprites in `Art/<Atlas>/`.
+/// It never reads a packer project file: Modaal generally will not have one,
+/// users frequently do not either, and a `.tps` has been measured disagreeing
+/// with the export sitting beside it. Everything checked here is checked
+/// against what was actually produced.
+enum VerifyCommand {
+  static let known: Set<String> = [
+    "sources", "max-size", "quiet", "allow-raw", "min-coverage", "strict",
+  ]
+
+  static func run(_ raw: [String]) throws -> Int32 {
+    let arguments = try Arguments(
+      raw, booleanFlags: ["quiet", "allow-raw", "strict"])
+    try arguments.rejectUnknown(known)
+    Output.quiet = arguments.has("quiet")
+
+    guard !arguments.positionals.isEmpty else {
+      throw Arguments.UsageError("verify needs at least one map file or directory")
+    }
+
+    var options = ValidationOptions()
+    options.maxPageDimension = try arguments.int("max-size", default: options.maxPageDimension)
+    // `--allow-raw` checks a producer's export before conversion, where no
+    // meta.modaal block exists yet.
+    options.requireModaalMeta = !arguments.has("allow-raw")
+    options.lowCoverageWarning = try arguments.double(
+      "min-coverage", default: options.lowCoverageWarning)
+
+    let paths = arguments.positionals.map { URL(fileURLWithPath: $0) }
+    let atlases = try AtlasLayout.load(paths: paths)
+    let sourcesDirectory = arguments.url("sources")
+
+    let validator = AtlasValidator(options: options)
+    var errorCount = 0
+    var warningCount = 0
+
+    for atlas in atlases {
+      let diagnostics: [Diagnostic]
+      #if canImport(ImageIO)
+        diagnostics = validator.validate(
+          atlas, sourcesDirectory: sourcesDirectory, probe: ImageIOSpriteProbe())
+      #else
+        diagnostics = validator.validate(
+          atlas, sourcesDirectory: sourcesDirectory, probe: HeaderOnlySpriteProbe())
+      #endif
+
+      let spriteCount = atlas.pages.reduce(0) { $0 + $1.map.entries.count }
+      let decodedBytes = atlas.pages.reduce(0) { $0 + $1.map.meta.size.area * 4 }
+      let header = """
+        \(atlas.name): \(atlas.pages.count) page\(atlas.pages.count == 1 ? "" : "s"), \
+        \(spriteCount) sprites, \(Output.formatBytes(decodedBytes)) resident
+        """
+      Output.info(header)
+      Output.report(diagnostics)
+
+      errorCount += diagnostics.errorCount
+      warningCount += diagnostics.warningCount
+    }
+
+    if errorCount > 0 {
+      Output.error(
+        "\(errorCount) error\(errorCount == 1 ? "" : "s") across "
+          + "\(atlases.count) atlas\(atlases.count == 1 ? "" : "es")")
+      return 1
+    }
+    if warningCount > 0, arguments.has("strict") {
+      Output.error("\(warningCount) warning(s), and --strict was given")
+      return 1
+    }
+    Output.info(
+      "ok — \(atlases.count) atlas\(atlases.count == 1 ? " satisfies" : "es satisfy") "
+        + "the contract"
+        + (warningCount > 0 ? ", \(warningCount) warning(s)" : ""))
+    return 0
+  }
+}

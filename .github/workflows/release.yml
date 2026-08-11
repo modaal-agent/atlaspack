@@ -1,0 +1,132 @@
+name: Release
+
+# Publishes the prebuilt binary.
+#
+# A consuming toolchain should be able to install the tool without a Swift
+# compile, and to check what it downloaded. So this job owes three things: a
+# universal macOS binary, a stable asset URL, and a published checksum over the
+# archive.
+
+on:
+  push:
+    # Bare semver tags: 0.1.0, not v0.1.0.
+    tags: ["[0-9]*.[0-9]*.[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build (must already exist)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Universal macOS binary
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Resolve version
+        id: version
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      # A tag that ships a binary reporting a different version is the kind of
+      # skew that is invisible until someone is debugging a map mismatch.
+      - name: Check the tag matches the reported version
+        run: |
+          set -euo pipefail
+          EXPECTED="${{ steps.version.outputs.version }}"
+          ACTUAL=$(grep -o 'atlaspackVersion = "[^"]*"' \
+            Sources/AtlasPackCLI/Support.swift | cut -d'"' -f2)
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "tag ${{ steps.version.outputs.tag }} implies version $EXPECTED," \
+                 "but Support.swift reports $ACTUAL" >&2
+            exit 1
+          fi
+
+      - name: Test before shipping
+        run: swift test
+
+      - name: Build universal
+        run: swift build -c release --arch arm64 --arch x86_64
+
+      - name: Stage the archive
+        id: stage
+        run: |
+          set -euo pipefail
+          BIN=".build/apple/Products/Release/atlaspack"
+          lipo -info "$BIN"
+          # Both slices, or the binary silently fails on half the fleet.
+          lipo -info "$BIN" | grep -q "arm64"
+          lipo -info "$BIN" | grep -q "x86_64"
+
+          # A single bare executable at the archive root, so unpacking it needs
+          # no knowledge of an internal layout.
+          mkdir -p dist
+          cp "$BIN" dist/atlaspack
+          strip -rSTx dist/atlaspack
+          (cd dist && zip -qj atlaspack.zip atlaspack)
+
+          # The integrity gate is over the *archive*, not the binary.
+          SHA=$(shasum -a 256 dist/atlaspack.zip | cut -d' ' -f1)
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Archive SHA-256: $SHA"
+
+      - name: Smoke-test the built binary
+        run: |
+          set -euo pipefail
+          python3 Scripts/make-fixture-artwork.py sprites /tmp/rel/Art 8
+          ./dist/atlaspack version
+          ./dist/atlaspack pack /tmp/rel/Art --out /tmp/rel/Atlases --name Rel
+          ./dist/atlaspack verify /tmp/rel/Atlases --sources /tmp/rel/Art
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.tag }}"
+          SHA="${{ steps.stage.outputs.sha256 }}"
+          URL="https://github.com/${{ github.repository }}/releases/download/$TAG/atlaspack.zip"
+
+          cat > /tmp/notes.md <<EOF
+          \`atlaspack\` $TAG — universal macOS binary (arm64 + x86_64).
+
+          **Archive SHA-256**
+
+              $SHA
+
+          Verify what you downloaded:
+
+          \`\`\`sh
+          curl -fsSLO $URL
+          shasum -a 256 atlaspack.zip   # expect the value above
+          unzip atlaspack.zip           # a bare 'atlaspack' executable
+          \`\`\`
+
+          Or take it as a package dependency, pinned to this tag:
+
+          \`\`\`swift
+          .package(url: "https://github.com/${{ github.repository }}.git", from: "$TAG")
+          \`\`\`
+
+          See the [CHANGELOG](https://github.com/${{ github.repository }}/blob/$TAG/CHANGELOG.md)
+          for what is in this release.
+          EOF
+
+          gh release create "$TAG" dist/atlaspack.zip \
+            --title "atlaspack $TAG" \
+            --notes-file /tmp/notes.md \
+            --verify-tag || \
+          gh release upload "$TAG" dist/atlaspack.zip --clobber
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: atlaspack-${{ steps.version.outputs.tag }}
+          path: dist/atlaspack.zip
