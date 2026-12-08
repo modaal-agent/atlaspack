@@ -87,7 +87,7 @@ measured frame.
 | `pack` | Sprites → page + map + name enum. Flat, unrotated, untrimmed, single page. |
 | `convert` | Another packer's PNG + JSON (or a legacy APPL plist) → premultiplied PVR + contract map. |
 | `verify` | Checks artifacts against the contract, and with `--sources` against the artwork. Exits non-zero on error. |
-| `names` | Emits `enum <Atlas>Sprite: String, CaseIterable`. `--check` reports drift without writing. |
+| `names` | Emits `enum <Atlas>Sprite: String, CaseIterable`. `--check` reports drift without writing; it compares the enum declaration and skips the generated `//` comment header. |
 
 `pack` and `convert` need macOS — they decode images through ImageIO.
 **`verify` and `names` run anywhere**, which is what lets CI catch drift on a
