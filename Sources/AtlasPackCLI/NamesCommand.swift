@@ -46,10 +46,16 @@ enum NamesCommand {
         ?? atlas.pages[0].mapURL.deletingLastPathComponent()
           .appendingPathComponent(AtlasLayout.namesFilename(atlas: name))
 
-      // --check is the CI mode: report drift, change nothing.
+      // --check is the CI mode: report drift, change nothing. The comment
+      // header is not compared, so a release that rewords it leaves the
+      // files written by earlier releases up to date.
       if arguments.has("check") {
         let existing = try? String(contentsOf: outputURL, encoding: .utf8)
-        if existing != source {
+        let upToDate =
+          existing.map {
+            NameEnumGenerator.declarationsMatch(existing: $0, generated: source)
+          } ?? false
+        if !upToDate {
           mismatches += 1
           Output.error(
             """
