@@ -16,13 +16,34 @@ import Foundation
 /// Premultiplication, sRGB tagging and orientation metadata live here, in one
 /// place that is tested, instead of in each producer's settings dialog.
 enum ConvertCommand {
-  static let known: Set<String> = [
-    "map", "page", "out", "name", "sources", "page-index", "quiet", "no-names",
-  ]
+  static let spec = CommandSpec(
+    name: "convert",
+    summary: "Bring another packer's page and map onto the contract.",
+    usage: [
+      "convert --map <file> --page <file> --out <dir> [options]",
+      "convert --page <in.png|in.pvr> --out <out.pvr|out.png>",
+      "convert --map <file> --out <map.json> [options]",
+    ],
+    details: """
+      For the output of TexturePacker, free-tex-packer and Aseprite: premultiplies
+      the page into a PVR, normalizes the map, stamps the contract's metadata and
+      writes the name enum.
+      """,
+    options: [
+      OptionSpec("map", "file", "The export's map: .json (hash) or an APPL .plist."),
+      OptionSpec("page", "file", "The export's page: .png, or a .pvr that is premultiplied sRGB."),
+      OptionSpec("out", "path", "The directory, or with one input the file, to write. Required."),
+      OptionSpec("page-index", "n", "The number of this page in the atlas (default 1)."),
+      OptionSpec("name", "atlas", "The atlas's name (default: the map's file name)."),
+      OptionSpec(
+        "sources", "dir",
+        "The artwork, e.g. Art/<Atlas>. Records its digest, which\n"
+          + "`verify --sources` compares."),
+      OptionSpec("no-names", nil, "Write no name enum."),
+      .quiet,
+    ])
 
-  static func run(_ raw: [String]) throws -> Int32 {
-    let arguments = try Arguments(raw, booleanFlags: ["quiet", "no-names"])
-    try arguments.rejectUnknown(known)
+  @Sendable static func run(_ arguments: Arguments) throws -> Int32 {
     Output.quiet = arguments.has("quiet")
 
     let mapPath = arguments.url("map")

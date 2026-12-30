@@ -16,14 +16,27 @@ import Foundation
 /// with the export sitting beside it. Everything checked here is checked
 /// against what was actually produced.
 enum VerifyCommand {
-  static let known: Set<String> = [
-    "sources", "max-size", "quiet", "allow-raw", "min-coverage", "strict",
-  ]
+  static let spec = CommandSpec(
+    name: "verify",
+    summary: "Check atlases against the contract and against their artwork.",
+    usage: ["verify <map-or-dir>... [--sources <dir>] [options]"],
+    details: """
+      A directory stands for every atlas in it. Exits 1 on an error.
+      """,
+    options: [
+      OptionSpec("sources", "dir", "The artwork of the atlas, e.g. Art/<Atlas>."),
+      OptionSpec(
+        "max-size", "n", "The longest side a page may have (default 4096)."),
+      OptionSpec(
+        "min-coverage", "x",
+        "Warn below this fraction of a page covered by sprites\n(default 0.6)."),
+      OptionSpec("strict", nil, "Exit 1 on a warning too."),
+      OptionSpec(
+        "allow-raw", nil, "Accept another packer's export, before `convert`."),
+      .quiet,
+    ])
 
-  static func run(_ raw: [String]) throws -> Int32 {
-    let arguments = try Arguments(
-      raw, booleanFlags: ["quiet", "allow-raw", "strict"])
-    try arguments.rejectUnknown(known)
+  @Sendable static func run(_ arguments: Arguments) throws -> Int32 {
     Output.quiet = arguments.has("quiet")
 
     guard !arguments.positionals.isEmpty else {

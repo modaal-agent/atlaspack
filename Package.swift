@@ -37,5 +37,8 @@ let package = Package(
     .testTarget(
       name: "AtlasPackImagingTests",
       dependencies: ["AtlasPackImaging", "AtlasPackCore"]),
+    .testTarget(
+      name: "AtlasPackCLITests",
+      dependencies: ["AtlasPackCLI"]),
   ]
 )

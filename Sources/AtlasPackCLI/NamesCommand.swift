@@ -10,11 +10,24 @@ import Foundation
 /// `pack` did not write — which is the whole TexturePacker path. Portable, so
 /// CI can regenerate and diff it.
 enum NamesCommand {
-  static let known: Set<String> = ["out", "name", "access", "quiet", "check"]
+  static let spec = CommandSpec(
+    name: "names",
+    summary: "Write the Swift enum that names an atlas's sprites, or check it.",
+    usage: ["names <map-or-dir>... [--out <file.swift>] [--check] [options]"],
+    details: """
+      A directory stands for every atlas in it.
+      """,
+    options: [
+      OptionSpec("out", "file", "The file to write (default: beside the maps)."),
+      OptionSpec(
+        "check", nil,
+        "Write nothing; exit 1 when the file does not name the sprites\nof the maps."),
+      OptionSpec("name", "atlas", "The atlas's name (default: from the maps' file names)."),
+      OptionSpec("access", "level", "The enum's access level (default public)."),
+      .quiet,
+    ])
 
-  static func run(_ raw: [String]) throws -> Int32 {
-    let arguments = try Arguments(raw, booleanFlags: ["quiet", "check"])
-    try arguments.rejectUnknown(known)
+  @Sendable static func run(_ arguments: Arguments) throws -> Int32 {
     Output.quiet = arguments.has("quiet")
 
     guard !arguments.positionals.isEmpty else {

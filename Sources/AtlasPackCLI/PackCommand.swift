@@ -9,13 +9,33 @@ import Foundation
 #endif
 
 enum PackCommand {
-  static let known: Set<String> = [
-    "out", "name", "max-size", "padding", "extrude", "border", "quiet", "no-names",
-  ]
+  static let spec = CommandSpec(
+    name: "pack",
+    summary: "Pack a directory of sprites into a page, a map and a name enum.",
+    usage: ["pack <sources-dir> --out <dir> [options]"],
+    details: """
+      Writes <Atlas>.1.pvr, <Atlas>.1.json and <Atlas>Sprite.swift. No sprite is
+      rotated or trimmed, and the artwork has to fit one page.
+      """,
+    options: [
+      OptionSpec("out", "dir", "Where the files go. Required."),
+      OptionSpec("no-names", nil, "Write no name enum."),
+      OptionSpec(
+        "name", "atlas", "The atlas's name (default: the name of <sources-dir>)."),
+      OptionSpec(
+        "max-size", "n",
+        "The longest side of a page in pixels (default 4096, at most\n64 MiB decoded)."),
+      OptionSpec(
+        "padding", "n", "Pixels between sprites, at least twice --extrude (default 2)."),
+      OptionSpec(
+        "extrude", "n",
+        "Edge pixels repeated around each sprite, against bleeding\n(default 1)."),
+      OptionSpec(
+        "border", "n", "Pixels between the sprites and the page's edge (default 1)."),
+      .quiet,
+    ])
 
-  static func run(_ raw: [String]) throws -> Int32 {
-    let arguments = try Arguments(raw, booleanFlags: ["quiet", "no-names"])
-    try arguments.rejectUnknown(known)
+  @Sendable static func run(_ arguments: Arguments) throws -> Int32 {
     Output.quiet = arguments.has("quiet")
     try PlatformSupport.requireImaging("pack")
 

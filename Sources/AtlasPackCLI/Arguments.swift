@@ -20,34 +20,35 @@ struct Arguments {
     init(_ description: String) { self.description = description }
   }
 
-  /// `booleanFlags` disambiguates `--flag --other` from `--option value`.
-  init(_ raw: [String], booleanFlags: Set<String> = []) throws {
+  /// Reads `--option value`, `--option=value` and `--flag`; everything else is
+  /// a positional. An option the subcommand does not take is an error, so a
+  /// typo is not silence.
+  init(_ raw: [String], for command: CommandSpec) throws {
     var index = 0
     while index < raw.count {
       let token = raw[index]
-      guard token.hasPrefix("--") else {
+      index += 1
+      guard token.hasPrefix("-"), token != "-" else {
         positionals.append(token)
-        index += 1
         continue
       }
-      let body = String(token.dropFirst(2))
-      if let equals = body.firstIndex(of: "=") {
-        let name = String(body[body.startIndex..<equals])
-        values[name] = String(body[body.index(after: equals)...])
-        present.insert(name)
+      let parts = token.dropFirst(2)
+        .split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+      guard token.hasPrefix("--"),
+        let option = command.options.first(where: { $0.name == parts.first.map(String.init) })
+      else {
+        throw UsageError("unknown option \(token)")
+      }
+      present.insert(option.name)
+      if parts.count == 2 {
+        values[option.name] = String(parts[1])
+      } else if let placeholder = option.value {
+        guard index < raw.count, !raw[index].hasPrefix("--") else {
+          throw UsageError("option --\(option.name) needs a value: --\(option.name) <\(placeholder)>")
+        }
+        values[option.name] = raw[index]
         index += 1
-        continue
       }
-      present.insert(body)
-      if booleanFlags.contains(body) {
-        index += 1
-        continue
-      }
-      guard index + 1 < raw.count, !raw[index + 1].hasPrefix("--") else {
-        throw UsageError("option --\(body) needs a value")
-      }
-      values[body] = raw[index + 1]
-      index += 2
     }
   }
 
@@ -88,15 +89,5 @@ struct Arguments {
 
   func requiredURL(_ name: String) throws -> URL {
     URL(fileURLWithPath: try requiredString(name))
-  }
-
-  /// Rejects options the command does not know, so a typo is not silence.
-  func rejectUnknown(_ known: Set<String>) throws {
-    let unknown = present.subtracting(known).sorted()
-    guard unknown.isEmpty else {
-      throw UsageError(
-        "unknown option\(unknown.count > 1 ? "s" : "") "
-          + unknown.map { "--\($0)" }.joined(separator: ", "))
-    }
   }
 }
