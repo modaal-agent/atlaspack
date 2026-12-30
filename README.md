@@ -2,7 +2,7 @@
 
 Sprite-atlas packer and validator for SpriteKit projects.
 
-It does four things: packs a directory of PNGs into a page and a name map,
+It does four things: packs a directory of PNGs into pages and their name maps,
 converts another packer's output onto the same contract, validates committed
 artifacts against that contract and against the artwork they came from, and
 generates the Swift enum that names every sprite.
@@ -84,35 +84,72 @@ measured frame.
 
 | | What it does |
 | --- | --- |
-| `pack` | Sprites → page + map + name enum. Flat, unrotated, untrimmed, single page. |
-| `convert` | Another packer's PNG + JSON (or a legacy APPL plist) → premultiplied PVR + contract map. |
+| `pack` | Sprites → pages + maps + name enum. Flat, unrotated, untrimmed, as many pages as the artwork needs. |
+| `convert` | Another packer's PNG + JSON (or a legacy APPL plist) → premultiplied PVR + contract map, one call per page. |
 | `verify` | Checks artifacts against the contract, and with `--sources` against the artwork. Exits non-zero on error. |
-| `names` | Emits `enum <Atlas>Sprite: String, CaseIterable`. `--check` reports drift without writing; it compares the enum declaration and skips the generated `//` comment header. |
+| `names` | Emits `enum <Atlas>Sprite: String, CaseIterable` for all pages of an atlas. `--check` reports drift without writing; it compares the enum declaration and skips the generated `//` comment header. |
+
+`atlaspack <subcommand> --help` lists what each one takes.
+
+`verify` and `names` take maps or directories. A directory stands for every
+atlas in it, and the map of one page for its whole atlas: `verify
+Atlases/Backgrounds.1.json` checks every page of `Backgrounds`. `--sources` is
+the artwork of one atlas; given with several, it is compared with the atlas that
+has the directory's name.
 
 `pack` and `convert` need macOS — they decode images through ImageIO.
 **`verify` and `names` run anywhere**, which is what lets CI catch drift on a
 machine that could never pack.
 
+### Atlases of several pages
+
+A page is at most 4096 pixels on a side (`--max-size`), which is 64 MiB decoded.
+Artwork that needs more goes onto further pages, `<Atlas>.2.pvr`,
+`<Atlas>.3.pvr`, …, each cut to the sprites on it. One enum names the sprites of
+all pages, and code asks the atlas for a sprite without knowing its page.
+
+All pages of an atlas load together, so the split into atlases is still the
+decision about memory: pack artwork that is never on screen at the same time as
+separate atlases. `--max-pages 1` makes `pack` fail when an atlas outgrows a
+page, for projects that want to hear of it.
+
+`pack` removes the pages of an earlier run that the atlas no longer has. A
+loader counts pages up from 1 and would load them with the new ones.
+
+### How sprites are placed
+
+`pack` uses the MaxRects method of Jukka Jylänki's survey [*A Thousand Ways to
+Pack the Bin*](https://github.com/juj/RectangleBinPack), which keeps the largest
+free rectangles of a page and puts each sprite into the corner of one of them.
+Which one is decided by a rule, and no rule is best for all artwork. So `pack`
+tries four rules (least left over on the short side, on the long side, in area,
+and highest on the page) with the sprites in four orders (by area, longest side,
+height and width) at every page width in steps of a tenth, and keeps the
+smallest page. That takes a few milliseconds for 100 sprites and two seconds for
+2,000 (release build, Apple M4 Pro).
+
+The search depends on the sprites' sizes and names only, so the same artwork
+gives the same pages.
+
 ### Produce a subset, consume the superset
 
-`pack` writes only flat, unrotated, untrimmed, single-page atlases. `verify`,
-`names` and the loader handle **everything the contract allows**, because
-TexturePacker will emit it. That asymmetry keeps this tool small without
-capping what a real project can ship: outgrowing `pack` is a settings change in
-TexturePacker, not a migration.
+`pack` writes only flat, unrotated, untrimmed atlases. `verify`, `names` and the
+loader handle **everything the contract allows**, because TexturePacker will
+emit it. That asymmetry keeps this tool small without capping what a real
+project can ship: outgrowing `pack` is a settings change in TexturePacker, not a
+migration.
 
-The measured cost is smaller than expected. On 136 sprites of real shipped
-artwork:
+What the subset costs, on 136 sprites of real shipped artwork:
 
 | | Page | Coverage | Resident |
 | --- | --- | ---: | ---: |
 | TexturePacker, squared, no rotation | 4096 × 4096 | 89.7% | 64.00 MiB |
-| **`atlaspack pack`** (no rotation) | 3900 × 4096 | 94.2% | **60.94 MiB** |
 | TexturePacker, rotation + trim | 4056 × 3848 | 96.4% | 59.54 MiB |
+| **`atlaspack pack`** | 3900 × 3996 | 96.5% | **59.45 MiB** |
 
-Most of the win attributed to rotation was really dropping the squared
-constraint. Rotation itself is worth about 1.4 MiB here — still real, still
-free if you have a licence, and still not worth teaching this packer to do yet.
+Rotation is worth little on artwork like this. What trimming is worth depends on
+the margins the artist left: on 3,932 sprites of another game they are 9% of the
+pixels, and 43% in the scene that has the widest.
 
 ## Using it
 
@@ -121,17 +158,17 @@ free if you have a licence, and still not worth teaching this packer to do yet.
 Take the package by URL, pinned to a tag, and drive it from a script:
 
 ```swift
-.package(url: "https://github.com/modaal-agent/atlaspack.git", from: "0.1.0")
+.package(url: "https://github.com/modaal-agent/atlaspack.git", from: "0.2.0")
 ```
 
 ```sh
 # Scripts/pack-atlases.sh — this script *is* the versioned packer config,
 # replacing the un-versioned .tps files an artist would otherwise pass around.
 swift run --package-path "$TOOLS" atlaspack pack Art/Backgrounds \
-  --out Sources/Resources/Atlases --name Backgrounds
+  --out Sources/Resources/Atlases --names-out Sources/Content
 ```
 
-The page, the map and the generated enum are all **committed**. A fresh
+The pages, the maps and the generated enum are all **committed**. A fresh
 checkout builds and runs with no packer present on any platform; `atlaspack` is
 needed only to *change* the artwork.
 
@@ -152,6 +189,10 @@ One required setting: **data format JSON (hash)**. Then:
 atlaspack convert --map sheet.json --page sheet.png \
   --out Resources/Atlases --name Backgrounds --sources Art/Backgrounds
 ```
+
+An export of several pages takes one call per page, with `--page-index 1`, `2`,
+…; the enum names the sprites of every page converted so far. Run `atlaspack
+verify` on the directory after the last one.
 
 Rotation on, multipack with an `{n}` placeholder, and trim mode **`Trim`** are
 recommended. **Never `Crop`** — `Trim` removes the transparent margin and
@@ -208,7 +249,7 @@ most.
 Sources/
   AtlasPackCore/       portable: contract, geometry, validation, containers,
                        SHA-256, name generation
-  AtlasPackImaging/    macOS-only: ImageIO decode/encode, premultiply, MaxRects
+  AtlasPackImaging/    macOS-only: ImageIO decode/encode, premultiply, the page search
   AtlasPackCLI/        the four subcommands
 Scripts/
   make-fixture-artwork.py   dependency-free fixture generator, for smoke tests

@@ -77,6 +77,18 @@
     }
   }
 
+  /// Writes an atlas the way `pack` lays it out.
+  func write(_ result: PackResult, to directory: URL) throws {
+    for page in result.pages {
+      let image = page.image
+      let pageURL = directory.appendingPathComponent(page.map.meta.image)
+      try PVR.encode(pixels: image.pixels, width: image.width, height: image.height)
+        .write(to: pageURL)
+      try page.map.encoded()
+        .write(to: pageURL.deletingPathExtension().appendingPathExtension("json"))
+    }
+  }
+
   extension Array where Element == Diagnostic {
     func codes(_ severity: Diagnostic.Severity? = nil) -> Set<String> {
       Set(lazy.filter { severity == nil || $0.severity == severity! }.map(\.code))

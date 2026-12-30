@@ -72,8 +72,8 @@ behind it.
    sentence.
 
 7. **`pack` produces a subset; everything else consumes the superset.** `pack`
-   writes flat, unrotated, untrimmed, single-page atlases. `verify`, `names` and
-   the loader must handle rotation, trimming and multipack, because
+   writes flat, unrotated, untrimmed atlases of one or more pages. `verify`,
+   `names` and the loader must handle rotation and trimming too, because
    TexturePacker emits them. Do not "simplify" a consumer to match the producer.
 
 8. **This repository is public, and nothing in it names a private consumer.**
@@ -128,7 +128,7 @@ A standard SwiftPM package:
 
 ```sh
 swift build
-swift test                 # 100 tests on macOS
+swift test                 # 134 tests on macOS
 swift build -c release
 ```
 
@@ -142,9 +142,9 @@ docker run --rm -v "$PWD":/src -w /src swift:6.1 \
             swift test --scratch-path /tmp/lb'
 ```
 
-That runs the 79 portable tests — the Imaging target and its tests compile to
-nothing where ImageIO is absent, which is the intended shape rather than a
-gap.
+That runs the 95 portable tests — the Imaging target, its tests and the tests of
+`pack` and `convert` compile to nothing where ImageIO is absent, which is the
+intended shape rather than a gap.
 
 Fixtures are generated, never committed as binaries:
 

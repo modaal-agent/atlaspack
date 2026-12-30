@@ -28,6 +28,10 @@ enum ConvertCommand {
       For the output of TexturePacker, free-tex-packer and Aseprite: premultiplies
       the page into a PVR, normalizes the map, stamps the contract's metadata and
       writes the name enum.
+
+      An export of several pages takes one call per page, --page-index 1, 2, …;
+      each call checks its page, and the enum names the sprites of every page in
+      --out. Run `atlaspack verify` on --out after the last one.
       """,
     options: [
       OptionSpec("map", "file", "The export's map: .json (hash) or an APPL .plist."),
@@ -39,6 +43,7 @@ enum ConvertCommand {
         "sources", "dir",
         "The artwork, e.g. Art/<Atlas>. Records its digest, which\n"
           + "`verify --sources` compares."),
+      OptionSpec("names-out", "dir", "Where the name enum goes (default: --out)."),
       OptionSpec("no-names", nil, "Write no name enum."),
       .quiet,
     ])
@@ -206,13 +211,15 @@ enum ConvertCommand {
           \(outMapURL.lastPathComponent)
         """)
 
+      let atlas = try AtlasLayout.load(paths: [outMapURL])[0]
       if !arguments.has("no-names") {
-        let namesURL = out.appendingPathComponent(
-          AtlasLayout.namesFilename(atlas: atlasName))
-        let source = try NameEnumGenerator().generate(
-          atlasName: atlasName, spriteNames: map.names)
-        try writeIfChanged(Data(source.utf8), to: namesURL)
-        Output.info("  \(namesURL.lastPathComponent)")
+        // Every page in the directory, so the last call leaves the whole enum.
+        // A page from an earlier export can share names with this one until its
+        // own call replaces it, hence the set.
+        let names = Set(atlas.pages.flatMap(\.map.names))
+        try writeNames(
+          NameEnumGenerator().generate(atlasName: atlasName, spriteNames: Array(names)),
+          atlas: atlasName, to: arguments.url("names-out") ?? out)
       }
 
       if digest == nil {
@@ -221,9 +228,13 @@ enum ConvertCommand {
             + "between the artwork and this page cannot be detected later.")
       }
 
-      let atlas = try AtlasLayout.load(paths: [outMapURL])
-      let diagnostics = AtlasValidator().validate(
-        atlas[0], sourcesDirectory: arguments.url("sources"), probe: ImageIOSpriteProbe())
+      // This page alone: the others can still be those of an earlier export.
+      var options = ValidationOptions()
+      options.isWholeAtlas = false
+      let page = AtlasDocument(
+        name: atlasName, pages: atlas.pages.filter { $0.index == pageIndex })
+      let diagnostics = AtlasValidator(options: options).validate(
+        page, sourcesDirectory: arguments.url("sources"), probe: ImageIOSpriteProbe())
       if Output.report(diagnostics, header: "verify:") { return 1 }
       return 0
     #else

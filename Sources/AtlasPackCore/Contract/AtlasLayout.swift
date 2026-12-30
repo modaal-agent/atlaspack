@@ -53,6 +53,18 @@ public enum AtlasLayout {
     return name.page
   }
 
+  /// The files of an atlas's pages after page `count`: what a run that wrote
+  /// more pages left behind. A loader counts the pages up from 1, so it would
+  /// load them with the new ones.
+  public static func files(ofAtlas atlas: String, afterPage count: Int, in directory: URL) throws
+    -> [URL]
+  {
+    try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+      .filter { ["json", "pvr"].contains($0.pathExtension.lowercased()) }
+      .filter { page(of: $0, atlas: atlas).map { $0 > count } ?? false }
+      .sorted { $0.path < $1.path }
+  }
+
   /// Loads every atlas reachable from the given paths. A path may be a map
   /// file or a directory of them; directories are scanned one level deep,
   /// which is how a `Resources/Atlases/` folder is laid out.

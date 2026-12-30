@@ -19,6 +19,10 @@ public struct ValidationOptions: Sendable {
   /// Whether a map must carry `meta.modaal` — true for committed artifacts,
   /// false when checking a producer's raw export before conversion.
   public var requireModaalMeta: Bool = true
+  /// Whether the pages given are the whole atlas. False while its pages are
+  /// written one at a time: the numbering from 1, the names across pages, the
+  /// one digest and the sprites no page has are then not checked.
+  public var isWholeAtlas: Bool = true
 
   public init() {}
 
@@ -77,7 +81,9 @@ public struct AtlasValidator {
     for page in atlas.pages {
       diagnostics += validatePage(page, probe: probe)
     }
-    diagnostics += validateAcrossPages(atlas)
+    if options.isWholeAtlas {
+      diagnostics += validateAcrossPages(atlas)
+    }
 
     if let sourcesDirectory {
       diagnostics += validateAgainstSources(
@@ -559,7 +565,7 @@ public struct AtlasValidator {
       }
     }
 
-    for source in sources where !packedNames.contains(source.name) {
+    for source in sources where options.isWholeAtlas && !packedNames.contains(source.name) {
       diagnostics.append(
         .warning(
           "sources.unpacked",

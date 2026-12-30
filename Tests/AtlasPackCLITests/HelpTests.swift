@@ -68,6 +68,7 @@ extension CommandLineTests {
       #expect(arguments.has("quiet"))
       #expect(try arguments.int("padding", default: 2) == 4)
       #expect(try arguments.int("extrude", default: 1) == 1)
+      #expect(try arguments.int("max-pages") == nil)
     }
   }
 }

@@ -29,6 +29,8 @@
   extension CommandLineTests {
     @Suite("Writing atlases")
     struct WritingTests {
+      private let twelve = (0..<12).map { "sprite_\($0)" }
+
       /// Pages of 48 pixels, which hold four sprites of 20.
       private func pack(
         _ art: String, in directory: TemporaryDirectory, _ options: String...
@@ -38,6 +40,81 @@
             "pack", directory.path(art), "--out", directory.path("Atlases"),
             "--max-size", "48", "--quiet",
           ] + options)
+      }
+
+      @Test("pack writes a page and a map per page, and one enum")
+      func writesEveryPage() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.cleanUp() }
+        try directory.writeSprites(twelve, to: "Art/Cards")
+
+        #expect(pack("Art/Cards", in: directory) == 0)
+        #expect(
+          directory.files(in: "Atlases") == [
+            "Cards.1.json", "Cards.1.pvr", "Cards.2.json", "Cards.2.pvr", "Cards.3.json",
+            "Cards.3.pvr", "CardsSprite.swift",
+          ])
+        let source = try directory.text("Atlases/CardsSprite.swift")
+        for name in twelve { #expect(source.contains("\"\(name)\"")) }
+      }
+
+      /// A loader counts the pages up from 1, so it would load an old page 3
+      /// with two new ones.
+      @Test("pack removes the pages an atlas no longer has, and nothing else")
+      func removesStalePages() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.cleanUp() }
+        try directory.writeSprites(twelve, to: "Art/Cards")
+        #expect(pack("Art/Cards", in: directory) == 0)
+        try directory.writePage(2, of: "Icons", sprites: ["close"], to: "Atlases")
+        try Data("notes".utf8).write(
+          to: URL(fileURLWithPath: directory.path("Atlases/Cards.3.txt")))
+
+        for name in twelve.dropFirst(3) {
+          try FileManager.default.removeItem(atPath: directory.path("Art/Cards/\(name).png"))
+        }
+        #expect(pack("Art/Cards", in: directory) == 0)
+        #expect(
+          directory.files(in: "Atlases") == [
+            "Cards.1.json", "Cards.1.pvr", "Cards.3.txt", "CardsSprite.swift",
+            "Icons.2.json", "Icons.2.pvr",
+          ])
+      }
+
+      @Test("an artwork error leaves the atlas as it was")
+      func errorsWriteNothing() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.cleanUp() }
+        try directory.writeSprites(twelve, to: "Art/Cards")
+        #expect(pack("Art/Cards", in: directory) == 0)
+        let before = try directory.files(in: "Atlases").map {
+          try Data(contentsOf: URL(fileURLWithPath: directory.path("Atlases/\($0)")))
+        }
+
+        // More pages than allowed, then two names that give one case.
+        try directory.writeSprites(["sprite_12"], to: "Art/Cards")
+        #expect(pack("Art/Cards", in: directory, "--max-pages", "3") == 1)
+        try directory.writeSprites(["sprite12"], to: "Art/Cards")
+        #expect(pack("Art/Cards", in: directory) == 1)
+
+        let after = try directory.files(in: "Atlases").map {
+          try Data(contentsOf: URL(fileURLWithPath: directory.path("Atlases/\($0)")))
+        }
+        #expect(before == after)
+      }
+
+      @Test("--names-out takes the enum, --no-names writes none")
+      func namesOut() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.cleanUp() }
+        try directory.writeSprites(["door"], to: "Art/Level_2")
+
+        #expect(pack("Art/Level_2", in: directory, "--no-names") == 0)
+        #expect(directory.files(in: "Atlases") == ["Level_2.1.json", "Level_2.1.pvr"])
+        #expect(
+          pack("Art/Level_2", in: directory, "--names-out", directory.path("Content")) == 0)
+        #expect(directory.files(in: "Atlases") == ["Level_2.1.json", "Level_2.1.pvr"])
+        #expect(directory.files(in: "Content") == ["Level2Sprite.swift"])
       }
 
       @Test("with several atlases, --sources is the artwork of the one of its name")
@@ -63,6 +140,39 @@
         try directory.writeSprites(["close"], side: 18, to: "Art/Icons")
         #expect(verify("Art/Icons") == 1)
         #expect(verify("Art/Cards") == 0)
+      }
+
+      /// One call per page is how a producer's multi-page export comes in.
+      @Test("convert brings in an export of several pages, page by page")
+      func convertsSeveralPages() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.cleanUp() }
+        try directory.writeSprites(twelve, to: "Art/Cards")
+        #expect(pack("Art/Cards", in: directory) == 0)
+        let out = directory.path("Converted")
+
+        for page in 1...3 {
+          let png = directory.path("page_\(page).png")
+          #expect(
+            CommandLineTool.run([
+              "convert", "--page", directory.path("Atlases/Cards.\(page).pvr"), "--out", png,
+              "--quiet",
+            ]) == 0)
+          #expect(
+            CommandLineTool.run([
+              "convert", "--map", directory.path("Atlases/Cards.\(page).json"), "--page", png,
+              "--out", out, "--name", "Cards", "--page-index", "\(page)",
+              "--sources", directory.path("Art/Cards"), "--quiet",
+            ]) == 0)
+        }
+
+        #expect(directory.files(in: "Converted") == directory.files(in: "Atlases"))
+        #expect(
+          try directory.text("Converted/CardsSprite.swift")
+            == directory.text("Atlases/CardsSprite.swift"))
+        #expect(
+          CommandLineTool.run(
+            ["verify", out, "--sources", directory.path("Art/Cards"), "--quiet"]) == 0)
       }
 
       @Test(

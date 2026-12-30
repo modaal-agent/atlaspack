@@ -37,11 +37,17 @@ jobs:
           "$BIN" verify /tmp/smoke/Atlases --sources /tmp/smoke/Art
           "$BIN" names /tmp/smoke/Atlases --check
 
+          # The same artwork on pages too small for it takes several.
+          "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/Pages --name Smoke --max-size 48
+          test -f /tmp/smoke/Pages/Smoke.2.pvr
+          "$BIN" verify /tmp/smoke/Pages/Smoke.1.json --sources /tmp/smoke/Art
+          "$BIN" names /tmp/smoke/Pages/Smoke.1.json --check
+
           # Determinism: the same artwork must produce the same bytes.
           "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/Atlases2 --name Smoke --quiet
-          for f in Smoke.1.pvr Smoke.1.json SmokeSprite.swift; do
-            cmp "/tmp/smoke/Atlases/$f" "/tmp/smoke/Atlases2/$f"
-          done
+          diff -r /tmp/smoke/Atlases /tmp/smoke/Atlases2
+          "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/Pages2 --name Smoke --max-size 48 --quiet
+          diff -r /tmp/smoke/Pages /tmp/smoke/Pages2
           echo "pack is deterministic"
 
   linux:

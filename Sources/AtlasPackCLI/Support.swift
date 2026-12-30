@@ -87,3 +87,12 @@ func writeIfChanged(_ data: Data, to url: URL) throws -> Bool {
   try data.write(to: url, options: .atomic)
   return true
 }
+
+/// Writes the enum that names an atlas's sprites into `directory`, in the file
+/// named after its type.
+func writeNames(_ source: String, atlas: String, to directory: URL) throws {
+  try FileManager.default.ensureDirectory(at: directory)
+  let file = AtlasLayout.namesFilename(atlas: atlas)
+  try writeIfChanged(Data(source.utf8), to: directory.appendingPathComponent(file))
+  Output.info("  \(file)")
+}

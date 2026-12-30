@@ -67,12 +67,16 @@ struct Arguments {
     return value
   }
 
-  func int(_ name: String, default fallback: Int) throws -> Int {
-    guard let text = values[name] else { return fallback }
+  func int(_ name: String) throws -> Int? {
+    guard let text = values[name] else { return nil }
     guard let value = Int(text) else {
       throw UsageError("--\(name) expects a whole number, got '\(text)'")
     }
     return value
+  }
+
+  func int(_ name: String, default fallback: Int) throws -> Int {
+    try int(name) ?? fallback
   }
 
   func double(_ name: String, default fallback: Double) throws -> Double {
