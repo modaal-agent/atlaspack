@@ -1,5 +1,79 @@
 # Changelog
 
+## [0.2.0] — 2026-12-31
+
+### Added
+
+- **`pack` puts artwork that outgrows a page onto several.** It fills pages of
+  the largest size until the rest fits one, and cuts each page to the sprites on
+  it. Every page carries the digest of the whole artwork, and one enum names the
+  sprites of all of them. The contract is the same: an atlas has always been an
+  ordered set of pages in it, and loaders that follow it need no change.
+
+  All pages of an atlas load together. `--max-pages <n>` makes `pack` fail when
+  the artwork needs more, for projects that hold an atlas to a memory budget;
+  `--max-pages 1` is what 0.1 did.
+
+- **`--names-out <dir>` for `pack` and `convert`**, and a directory for `names
+  --out`: the enum goes there under the file name that belongs to its type. The
+  file of the atlas `Level_2` is `Level2Sprite.swift`, which a script that moves
+  `<Atlas>Sprite.swift` does not find.
+
+- **`atlaspack <subcommand> --help`** and `atlaspack help <subcommand>`, with
+  every option the subcommand takes. The parser reads the same list.
+
+### Changed
+
+- **The page search tries four rules and four orders.** 0.1 placed the sprites
+  by area, largest first, with the best-short-side-fit rule. `pack` now also uses
+  the best-long-side-fit, best-area-fit and bottom-left rules, sorts the sprites
+  by area, longest side, height and width, tries more page widths, and keeps the
+  smallest page. An atlas that is packed again gets new pages. Committed pages
+  stay valid: `verify` compares them with the artwork, not with a layout.
+
+- **The map of one page stands for its atlas** in `verify` and `names`:
+  `verify Atlases/Cards.1.json` checks every page of `Cards`, and `names` writes
+  the enum of all of them.
+
+- **`verify --sources` with several atlases compares the one that has the
+  directory's name.** 0.1 compared every atlas with that artwork and reported
+  the others as drifted. A name that none of the atlases has is a usage error.
+
+### Fixed
+
+- **`convert --page-index 2` failed on every export** and left an enum with the
+  names of that page only. Each call now checks its own page and writes an enum
+  of all pages in the output directory.
+
+- `pack` checks that the enum can name the sprites apart before it writes a file.
+  Two names that give one case, such as `leaf0` and `leaf_0`, leave the atlas as
+  it was.
+
+- `pack` refuses a sprite that fits no page with the largest size one can have.
+
+### Measured
+
+A game of 60 scenes, 3,932 sprites, one atlas per scene:
+
+| | 0.1.2 | 0.2.0 |
+| --- | ---: | ---: |
+| Scenes that pack | 43 | 58 |
+| Pages of the 43 scenes, decoded | 1,598 MiB | 1,373 MiB |
+| Covered by sprites, in the 43 scenes | 79.8% | 92.8% |
+
+The largest scene takes four pages and 239 MiB. The two scenes that still fail
+have sprites whose names give one enum case. The scene that gained most has a
+strip as wide as the page over small sprites: 55.6 MiB before, 12.4 MiB now.
+
+The rules are the ones TexturePacker's documentation names for its MaxRects
+algorithm. On 113 sheets that TexturePacker exported at any size without
+rotation, `pack` needs 1.3% less area in total for the same sprites, padding and
+border: less for 42 sheets, more for 58.
+
+The 136 sprites measured for 0.1.0 take a page of 3900 × 3996 (59.45 MiB, 96.5%
+covered), against 3900 × 4096 (60.94 MiB) before and 4056 × 3848 (59.54 MiB) for
+TexturePacker with rotation and trimming.
+
 ## [0.1.2] — 2026-12-08
 
 ### Changed

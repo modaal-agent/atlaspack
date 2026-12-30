@@ -6,7 +6,7 @@ import Foundation
 
 /// Bumped by the release job's tag. Reported by `atlaspack version` and useful
 /// when a bundled binary and a project's pinned dependency disagree.
-let atlaspackVersion = "0.1.2"
+let atlaspackVersion = "0.2.0"
 
 enum Output {
   /// Set once while parsing arguments, before any work starts, and read from
