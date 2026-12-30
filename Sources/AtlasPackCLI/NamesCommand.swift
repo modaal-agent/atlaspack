@@ -13,12 +13,16 @@ enum NamesCommand {
   static let spec = CommandSpec(
     name: "names",
     summary: "Write the Swift enum that names an atlas's sprites, or check it.",
-    usage: ["names <map-or-dir>... [--out <file.swift>] [--check] [options]"],
+    usage: ["names <map-or-dir>... [--out <file.swift|dir>] [--check] [options]"],
     details: """
-      A directory stands for every atlas in it.
+      A directory stands for every atlas in it, and the map of one page for the
+      whole atlas it belongs to: the enum names the sprites of all its pages.
       """,
     options: [
-      OptionSpec("out", "file", "The file to write (default: beside the maps)."),
+      OptionSpec(
+        "out", "path",
+        "The file to write, or the directory for <Atlas>Sprite.swift\n"
+          + "(default: beside the maps)."),
       OptionSpec(
         "check", nil,
         "Write nothing; exit 1 when the file does not name the sprites\nof the maps."),
@@ -36,11 +40,12 @@ enum NamesCommand {
 
     let paths = arguments.positionals.map { URL(fileURLWithPath: $0) }
     let atlases = try AtlasLayout.load(paths: paths)
-    guard atlases.count == 1 || arguments.string("out") == nil else {
+    let outDirectory = try directory(arguments.string("out"), create: !arguments.has("check"))
+    guard atlases.count == 1 || arguments.string("out") == nil || outDirectory != nil else {
       throw Arguments.UsageError(
         """
         \(atlases.count) atlases were found but --out names a single file. \
-        Pass one atlas's maps, or drop --out to write next to each map.
+        Pass one atlas's maps, or a directory for --out.
         """)
     }
 
@@ -54,10 +59,11 @@ enum NamesCommand {
         atlasName: name,
         spriteNames: atlas.pages.flatMap { $0.map.names })
 
+      let file = AtlasLayout.namesFilename(atlas: name)
       let outputURL =
-        arguments.url("out")
-        ?? atlas.pages[0].mapURL.deletingLastPathComponent()
-          .appendingPathComponent(AtlasLayout.namesFilename(atlas: name))
+        outDirectory?.appendingPathComponent(file)
+        ?? arguments.url("out")
+        ?? atlas.pages[0].mapURL.deletingLastPathComponent().appendingPathComponent(file)
 
       // --check is the CI mode: report drift, change nothing. The comment
       // header is not compared, so a release that rewords it leaves the
@@ -88,5 +94,15 @@ enum NamesCommand {
     }
 
     return mismatches > 0 ? 1 : 0
+  }
+
+  /// `--out` as a directory: one that exists, or a path that ends in a slash.
+  private static func directory(_ path: String?, create: Bool) throws -> URL? {
+    guard let path else { return nil }
+    let url = URL(fileURLWithPath: path)
+    if path.hasSuffix("/"), create { try FileManager.default.ensureDirectory(at: url) }
+    var isDirectory: ObjCBool = false
+    let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+    return path.hasSuffix("/") || (exists && isDirectory.boolValue) ? url : nil
   }
 }

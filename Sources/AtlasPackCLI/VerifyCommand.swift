@@ -21,10 +21,14 @@ enum VerifyCommand {
     summary: "Check atlases against the contract and against their artwork.",
     usage: ["verify <map-or-dir>... [--sources <dir>] [options]"],
     details: """
-      A directory stands for every atlas in it. Exits 1 on an error.
+      A directory stands for every atlas in it, and the map of one page for the
+      whole atlas it belongs to. Exits 1 on an error.
       """,
     options: [
-      OptionSpec("sources", "dir", "The artwork of the atlas, e.g. Art/<Atlas>."),
+      OptionSpec(
+        "sources", "dir",
+        "The artwork of one atlas, e.g. Art/<Atlas>. With several atlases\n"
+          + "it is compared with the one of the directory's name."),
       OptionSpec(
         "max-size", "n", "The longest side a page may have (default 4096)."),
       OptionSpec(
@@ -53,14 +57,16 @@ enum VerifyCommand {
 
     let paths = arguments.positionals.map { URL(fileURLWithPath: $0) }
     let atlases = try AtlasLayout.load(paths: paths)
-    let sourcesDirectory = arguments.url("sources")
+    let sources = arguments.url("sources")
+    let sourcesOwner = try sources.map { try owner(of: $0, among: atlases) }
 
     let validator = AtlasValidator(options: options)
     var errorCount = 0
     var warningCount = 0
 
     for atlas in atlases {
-      let diagnostics: [Diagnostic]
+      let sourcesDirectory = atlas.name == sourcesOwner ? sources : nil
+      var diagnostics: [Diagnostic]
       #if canImport(ImageIO)
         diagnostics = validator.validate(
           atlas, sourcesDirectory: sourcesDirectory, probe: ImageIOSpriteProbe())
@@ -68,6 +74,14 @@ enum VerifyCommand {
         diagnostics = validator.validate(
           atlas, sourcesDirectory: sourcesDirectory, probe: HeaderOnlySpriteProbe())
       #endif
+
+      if let sourcesOwner, sourcesDirectory == nil {
+        diagnostics.removeAll { $0.code == "sources.not-checked" }
+        diagnostics.append(
+          .note(
+            "sources.not-checked",
+            "not compared with artwork: --sources is that of '\(sourcesOwner)'"))
+      }
 
       let spriteCount = atlas.pages.reduce(0) { $0 + $1.map.entries.count }
       let decodedBytes = atlas.pages.reduce(0) { $0 + $1.map.meta.size.area * 4 }
@@ -97,5 +111,22 @@ enum VerifyCommand {
         + "the contract"
         + (warningCount > 0 ? ", \(warningCount) warning(s)" : ""))
     return 0
+  }
+
+  /// The atlas whose artwork a directory holds: the only one there is, else the
+  /// one of the directory's name, which `pack` gives an atlas unless told
+  /// another.
+  private static func owner(of sources: URL, among atlases: [AtlasDocument]) throws -> String {
+    if atlases.count == 1 { return atlases[0].name }
+    let name = sources.standardizedFileURL.lastPathComponent
+    guard atlases.contains(where: { $0.name == name }) else {
+      throw Arguments.UsageError(
+        """
+        --sources holds the artwork of one atlas, and none of the \(atlases.count) \
+        given is called '\(name)': \(atlases.map(\.name).joined(separator: ", ")). \
+        Pass that atlas's map in place of the directory.
+        """)
+    }
+    return name
   }
 }
