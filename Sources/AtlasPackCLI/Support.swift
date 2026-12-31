@@ -6,7 +6,7 @@ import Foundation
 
 /// Bumped by the release job's tag. Reported by `atlaspack version` and useful
 /// when a bundled binary and a project's pinned dependency disagree.
-let atlaspackVersion = "0.1.2"
+let atlaspackVersion = "0.2.0"
 
 enum Output {
   /// Set once while parsing arguments, before any work starts, and read from
@@ -86,4 +86,13 @@ func writeIfChanged(_ data: Data, to url: URL) throws -> Bool {
   if let existing = try? Data(contentsOf: url), existing == data { return false }
   try data.write(to: url, options: .atomic)
   return true
+}
+
+/// Writes the enum that names an atlas's sprites into `directory`, in the file
+/// named after its type.
+func writeNames(_ source: String, atlas: String, to directory: URL) throws {
+  try FileManager.default.ensureDirectory(at: directory)
+  let file = AtlasLayout.namesFilename(atlas: atlas)
+  try writeIfChanged(Data(source.utf8), to: directory.appendingPathComponent(file))
+  Output.info("  \(file)")
 }

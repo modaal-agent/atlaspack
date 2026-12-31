@@ -16,13 +16,39 @@ import Foundation
 /// Premultiplication, sRGB tagging and orientation metadata live here, in one
 /// place that is tested, instead of in each producer's settings dialog.
 enum ConvertCommand {
-  static let known: Set<String> = [
-    "map", "page", "out", "name", "sources", "page-index", "quiet", "no-names",
-  ]
+  static let spec = CommandSpec(
+    name: "convert",
+    summary: "Bring another packer's page and map onto the contract.",
+    usage: [
+      "convert --map <file> --page <file> --out <dir> [options]",
+      "convert --page <in.png|in.pvr> --out <out.pvr|out.png>",
+      "convert --map <file> --out <map.json> [options]",
+    ],
+    details: """
+      For the output of TexturePacker, free-tex-packer and Aseprite: premultiplies
+      the page into a PVR, normalizes the map, stamps the contract's metadata and
+      writes the name enum.
 
-  static func run(_ raw: [String]) throws -> Int32 {
-    let arguments = try Arguments(raw, booleanFlags: ["quiet", "no-names"])
-    try arguments.rejectUnknown(known)
+      An export of several pages takes one call per page, --page-index 1, 2, …;
+      each call checks its page, and the enum names the sprites of every page in
+      --out. Run `atlaspack verify` on --out after the last one.
+      """,
+    options: [
+      OptionSpec("map", "file", "The export's map: .json (hash) or an APPL .plist."),
+      OptionSpec("page", "file", "The export's page: .png, or a .pvr that is premultiplied sRGB."),
+      OptionSpec("out", "path", "The directory, or with one input the file, to write. Required."),
+      OptionSpec("page-index", "n", "The number of this page in the atlas (default 1)."),
+      OptionSpec("name", "atlas", "The atlas's name (default: the map's file name)."),
+      OptionSpec(
+        "sources", "dir",
+        "The artwork, e.g. Art/<Atlas>. Records its digest, which\n"
+          + "`verify --sources` compares."),
+      OptionSpec("names-out", "dir", "Where the name enum goes (default: --out)."),
+      OptionSpec("no-names", nil, "Write no name enum."),
+      .quiet,
+    ])
+
+  @Sendable static func run(_ arguments: Arguments) throws -> Int32 {
     Output.quiet = arguments.has("quiet")
 
     let mapPath = arguments.url("map")
@@ -185,13 +211,15 @@ enum ConvertCommand {
           \(outMapURL.lastPathComponent)
         """)
 
+      let atlas = try AtlasLayout.load(paths: [outMapURL])[0]
       if !arguments.has("no-names") {
-        let namesURL = out.appendingPathComponent(
-          AtlasLayout.namesFilename(atlas: atlasName))
-        let source = try NameEnumGenerator().generate(
-          atlasName: atlasName, spriteNames: map.names)
-        try writeIfChanged(Data(source.utf8), to: namesURL)
-        Output.info("  \(namesURL.lastPathComponent)")
+        // Every page in the directory, so the last call leaves the whole enum.
+        // A page from an earlier export can share names with this one until its
+        // own call replaces it, hence the set.
+        let names = Set(atlas.pages.flatMap(\.map.names))
+        try writeNames(
+          NameEnumGenerator().generate(atlasName: atlasName, spriteNames: Array(names)),
+          atlas: atlasName, to: arguments.url("names-out") ?? out)
       }
 
       if digest == nil {
@@ -200,9 +228,13 @@ enum ConvertCommand {
             + "between the artwork and this page cannot be detected later.")
       }
 
-      let atlas = try AtlasLayout.load(paths: [outMapURL])
-      let diagnostics = AtlasValidator().validate(
-        atlas[0], sourcesDirectory: arguments.url("sources"), probe: ImageIOSpriteProbe())
+      // This page alone: the others can still be those of an earlier export.
+      var options = ValidationOptions()
+      options.isWholeAtlas = false
+      let page = AtlasDocument(
+        name: atlasName, pages: atlas.pages.filter { $0.index == pageIndex })
+      let diagnostics = AtlasValidator(options: options).validate(
+        page, sourcesDirectory: arguments.url("sources"), probe: ImageIOSpriteProbe())
       if Output.report(diagnostics, header: "verify:") { return 1 }
       return 0
     #else

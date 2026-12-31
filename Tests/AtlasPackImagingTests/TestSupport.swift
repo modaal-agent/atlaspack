@@ -77,9 +77,44 @@
     }
   }
 
+  /// Writes an atlas the way `pack` lays it out.
+  func write(_ result: PackResult, to directory: URL) throws {
+    for page in result.pages {
+      let image = page.image
+      let pageURL = directory.appendingPathComponent(page.map.meta.image)
+      try PVR.encode(pixels: image.pixels, width: image.width, height: image.height)
+        .write(to: pageURL)
+      try page.map.encoded()
+        .write(to: pageURL.deletingPathExtension().appendingPathExtension("json"))
+    }
+  }
+
   extension Array where Element == Diagnostic {
     func codes(_ severity: Diagnostic.Severity? = nil) -> Set<String> {
       Set(lazy.filter { severity == nil || $0.severity == severity! }.map(\.code))
+    }
+  }
+
+  extension PackedPage {
+    /// The artist's drawing of a sprite, put together again from the page: the
+    /// pixels under its rect, turned back, in their place on a clear canvas.
+    func drawing(of entry: AtlasMap.Entry) throws -> RGBAImage {
+      let frame = entry.frame
+      let onPage = try image.cropped(to: frame.sheetRect)
+      var drawing = RGBAImage(width: frame.sourceSize.w, height: frame.sourceSize.h)
+      for y in 0..<frame.frame.h {
+        for x in 0..<frame.frame.w {
+          // A quarter turn clockwise puts the sprite's top row on the right.
+          let from =
+            frame.rotated
+            ? onPage.byteOffset(x: frame.frame.h - 1 - y, y: x)
+            : onPage.byteOffset(x: x, y: y)
+          let to = drawing.byteOffset(
+            x: x + frame.spriteSourceSize.x, y: y + frame.spriteSourceSize.y)
+          drawing.pixels.replaceSubrange(to..<to + 4, with: onPage.pixels[from..<from + 4])
+        }
+      }
+      return drawing
     }
   }
 

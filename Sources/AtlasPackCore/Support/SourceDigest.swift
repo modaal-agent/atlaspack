@@ -5,7 +5,7 @@ import Foundation
 
 /// The digest that ties a committed atlas back to the artwork it was packed
 /// from — our SmartUpdate. `verify` recomputes it from `Art/<Atlas>/` and fails
-/// on drift, which is what makes committing generated artifacts safe (D9).
+/// on drift, which is what makes committing generated artifacts safe.
 public enum SourceDigest {
   /// A manifest is hashed rather than the file bytes end to end. The manifest
   /// is stable, inspectable when someone needs to know *why* a digest moved,
@@ -65,19 +65,24 @@ public enum SourceDigest {
     return sorted
   }
 
-  /// `sha256:<hex>` over the manifest of every source, in sorted-name order.
-  public static func compute(for sources: [Source]) throws -> String {
+  /// `sha256:<hex>` over the manifest of every source, in sorted-name order,
+  /// and of the `PackSettings` file in `directory`, when it has one.
+  public static func compute(for sources: [Source], in directory: URL) throws -> String {
     var hasher = SHA256()
     hasher.update(Data(manifestHeader.utf8))
     for source in sources.sorted(by: { $0.name < $1.name }) {
       let fileHash = try SHA256.hex(ofFileAt: source.url)
       hasher.update(Data("\(source.name) \(fileHash)\n".utf8))
     }
+    if let settings = PackSettings.file(in: directory) {
+      let fileHash = try SHA256.hex(ofFileAt: settings)
+      hasher.update(Data("\(PackSettings.filename) \(fileHash)\n".utf8))
+    }
     return "sha256:" + hasher.finalize().map { String(format: "%02x", $0) }.joined()
   }
 
   public static func compute(forDirectory directory: URL) throws -> String {
-    try compute(for: sources(in: directory))
+    try compute(for: sources(in: directory), in: directory)
   }
 
   static func relativePath(of url: URL, under root: URL) -> String {

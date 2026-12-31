@@ -194,7 +194,26 @@
       pixels[to + 3] = pixels[from + 3]
     }
 
-    /// The sub-image at `rect`, for round-trip checks.
+    /// The image a quarter turn clockwise, which is how a rotated sprite lies
+    /// on its page.
+    public func rotatedClockwise() -> RGBAImage {
+      var out = RGBAImage(width: height, height: width)
+      pixels.withUnsafeBytes { from in
+        out.pixels.withUnsafeMutableBytes { to in
+          for y in 0..<height {
+            for x in 0..<width {
+              let pixel = from.load(fromByteOffset: byteOffset(x: x, y: y), as: UInt32.self)
+              // The top row becomes the right column.
+              to.storeBytes(
+                of: pixel, toByteOffset: (x * height + height - 1 - y) * 4, as: UInt32.self)
+            }
+          }
+        }
+      }
+      return out
+    }
+
+    /// The sub-image at `rect`.
     public func cropped(to rect: PixelRect) throws -> RGBAImage {
       guard rect.x >= 0, rect.y >= 0, rect.maxX <= width, rect.maxY <= height else {
         throw ContractError("", "crop \(rect.description) is outside a \(size.description) image")

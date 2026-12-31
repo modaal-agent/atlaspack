@@ -394,6 +394,24 @@ struct SourceDigestTests {
     #expect(try SourceDigest.compute(forDirectory: art) != afterAdd)
   }
 
+  /// An atlas packed with other options is another atlas.
+  @Test("a digest changes with the settings beside the artwork, and only then")
+  func digestTracksSettings() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+    try directory.write("one", to: "art/a.png")
+    let art = directory.file("art")
+    let without = try SourceDigest.compute(forDirectory: art)
+
+    try directory.write("{}", to: "art/notes.json")
+    #expect(try SourceDigest.compute(forDirectory: art) == without)
+    try directory.write(#"{"rotate": true}"#, to: "art/atlaspack.json")
+    let rotated = try SourceDigest.compute(forDirectory: art)
+    #expect(rotated != without)
+    try directory.write(#"{"trim": true}"#, to: "art/atlaspack.json")
+    #expect(try SourceDigest.compute(forDirectory: art) != rotated)
+  }
+
   /// A `.DS_Store` must not be able to invalidate an atlas.
   @Test("non-image files do not affect the digest")
   func ignoresNonImages() throws {
