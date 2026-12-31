@@ -148,7 +148,7 @@ public struct AtlasValidator {
         .error(
           "page.over-ceiling",
           """
-          page is \(size.description), over the \(options.maxPageDimension)× \
+          page is \(size.description), over the \(options.maxPageDimension)×\
           \(options.maxPageDimension) ceiling. Split the atlas across pages.
           """, location: location))
     }
