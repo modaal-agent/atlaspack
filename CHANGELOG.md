@@ -21,6 +21,26 @@
   such a sprite as the artist drew it. They are off by default: a texture cut
   out of the page can undo neither, only a node can.
 
+- **Pages are packed.** `pack` and `convert` write `<Atlas>.<n>.pvr.lzfse`, the
+  PVR container packed with LZFSE, and every pixel comes back as it was. The 90
+  pages of the game below take 69 MiB of files in place of 3,485, and 18 pages of
+  painted art 74 MiB in place of 285. `--compression astc4x4` stores blocks of
+  4 × 4 pixels in the ASTC format, packed the same way: 39 and 33 MiB, for
+  small differences in the picture. `--compression none` writes the `.pvr` files
+  of 0.1.
+
+  **A packed page needs a loader that reads contract 1.1.** Its map says
+  `"version": "1.1"`, and its `format` is `RGBA8888` or `ASTC_4x4`; the map of a
+  plain page still says `1.0`. In a directory whose pages are all plain, `pack`
+  and `convert` write plain ones and say so, until `--compression lzfse` or the
+  atlas's `atlaspack.json` asks for another form.
+
+  `verify` checks packed pages on every platform, from the headers of the page
+  and of its LZFSE blocks. It reports a page in another format than its map names
+  as `meta.format`. Whether the pixels are premultiplied is checked where LZFSE
+  is there to unpack them, and elsewhere the note `page.pixels-not-checked` says
+  that it was not.
+
 - **`atlaspack.json` beside the artwork** holds the options of its atlas, such
   as `{"rotate": true, "padding": 4}`. An option on the command line comes
   before the one in the file. `verify --sources` reads `max-size` from it and
@@ -52,7 +72,9 @@
   the others as drifted. A name that none of the atlases has is a usage error.
 
 - In the library `AtlasPackCore`, `SourceDigest.compute(for:in:)` takes the
-  directory of the artwork too, for its `atlaspack.json`.
+  directory of the artwork too, for its `atlaspack.json`. `PageFile` reads a page
+  in every form, in place of `PVR.decodePixels` and `PVR.readHeader(ofFileAt:)`.
+  `AtlasLayout.pageFilename` takes the compression of the page.
 
 ### Fixed
 
