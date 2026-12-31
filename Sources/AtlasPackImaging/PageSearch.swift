@@ -33,6 +33,12 @@
 
     private let sprites: [Sprite]
     private let options: PackOptions
+    /// The side of the squares in which the page's format stores pixels. Every
+    /// sprite starts at the corner of one, with its extrusion, so a square never
+    /// holds the pixels of two.
+    private let block: Int
+    /// Where the first sprite starts, in from the page's edge.
+    private let margin: Int
     /// The side of the area a page has for sprites with their padding.
     private let usable: Int
     /// The sprites' indices in each order.
@@ -41,7 +47,9 @@
     init(sprites: [Sprite], options: PackOptions) throws {
       self.sprites = sprites
       self.options = options
-      usable = options.maxPageDimension - 2 * options.border
+      block = options.compression.format.blockSide
+      margin = options.extrude + (options.border - options.extrude).rounded(upTo: block)
+      usable = (options.maxPageDimension - margin - options.border) / block * block
       orders = Order.allCases.map { Self.sorted(sprites, by: $0) }
 
       // Every sprite fits an empty page after this, so each page takes at least
@@ -193,10 +201,11 @@
           continue
         }
         // The sprite in the corner of its slot, without the gutter.
-        place.rect.x += options.border
-        place.rect.y += options.border
-        place.rect.w -= options.padding
-        place.rect.h -= options.padding
+        let size = sprites[index].size
+        place.rect.x += margin
+        place.rect.y += margin
+        place.rect.w = place.rotated ? size.h : size.w
+        place.rect.h = place.rotated ? size.w : size.h
         placements[index] = place
       }
       return placements
@@ -206,7 +215,9 @@
     /// neighbours keep their distance without the packer knowing of padding.
     private func slot(of index: Int) -> PixelSize {
       let size = sprites[index].size
-      return PixelSize(w: size.w + options.padding, h: size.h + options.padding)
+      return PixelSize(
+        w: (size.w + options.padding).rounded(upTo: block),
+        h: (size.h + options.padding).rounded(upTo: block))
     }
 
     private func layout(of placements: [Int: Placement]) -> PageLayout {
@@ -220,8 +231,7 @@
     /// Rounded up to `sizeMultiple`, but never past the ceiling the page was
     /// packed under, which need not be a multiple itself.
     private func side(_ length: Int) -> Int {
-      let multiple = max(options.sizeMultiple, 1)
-      return min((length + multiple - 1) / multiple * multiple, options.maxPageDimension)
+      min(length.rounded(upTo: max(options.sizeMultiple, 1)), options.maxPageDimension)
     }
 
     private static func sorted(_ sprites: [Sprite], by order: Order) -> [Int] {
@@ -256,6 +266,11 @@
         Still to place: \(names.prefix(8).joined(separator: ", "))\(names.count > 8 ? ", …" : "").
         """)
     }
+  }
+
+  extension Int {
+    /// The smallest multiple of `step` that is not below this number.
+    fileprivate func rounded(upTo step: Int) -> Int { (self + step - 1) / step * step }
   }
 
 #endif

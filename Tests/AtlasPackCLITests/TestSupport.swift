@@ -35,8 +35,8 @@ struct TemporaryDirectory {
     ((try? FileManager.default.contentsOfDirectory(atPath: path(name))) ?? []).sorted()
   }
 
-  /// Writes one page of an atlas by hand: a row of 18×18 sprites, transparent.
-  /// Needs no image decoder, so what reads it can run on Linux.
+  /// Writes one page of an atlas by hand: a row of 18×18 sprites, transparent,
+  /// not packed. Needs no image decoder, so what reads it can run on Linux.
   func writePage(
     _ page: Int, of atlas: String, sprites: [String], to directory: String,
     digest: String = "sha256:0"
@@ -44,7 +44,7 @@ struct TemporaryDirectory {
     let size = PixelSize(w: 20 * sprites.count, h: 20)
     let out = url.appendingPathComponent(directory)
     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-    let image = AtlasLayout.pageFilename(atlas: atlas, page: page)
+    let image = AtlasLayout.pageFilename(atlas: atlas, page: page, compression: .none)
     let map = AtlasMap(
       entries: sprites.enumerated().map { index, name in
         AtlasMap.Entry(

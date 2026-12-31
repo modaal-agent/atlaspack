@@ -59,8 +59,8 @@
         #expect(pack("Art/Cards", in: directory) == 0)
         #expect(
           directory.files(in: "Atlases") == [
-            "Cards.1.json", "Cards.1.pvr", "Cards.2.json", "Cards.2.pvr", "Cards.3.json",
-            "Cards.3.pvr", "CardsSprite.swift",
+            "Cards.1.json", "Cards.1.pvr.lzfse", "Cards.2.json", "Cards.2.pvr.lzfse",
+            "Cards.3.json", "Cards.3.pvr.lzfse", "CardsSprite.swift",
           ])
         let source = try directory.text("Atlases/CardsSprite.swift")
         for name in twelve { #expect(source.contains("\"\(name)\"")) }
@@ -84,7 +84,7 @@
         #expect(pack("Art/Cards", in: directory) == 0)
         #expect(
           directory.files(in: "Atlases") == [
-            "Cards.1.json", "Cards.1.pvr", "Cards.3.txt", "CardsSprite.swift",
+            "Cards.1.json", "Cards.1.pvr.lzfse", "Cards.3.txt", "CardsSprite.swift",
             "Icons.2.json", "Icons.2.pvr",
           ])
       }
@@ -118,10 +118,10 @@
         try directory.writeSprites(["door"], to: "Art/Level_2")
 
         #expect(pack("Art/Level_2", in: directory, "--no-names") == 0)
-        #expect(directory.files(in: "Atlases") == ["Level_2.1.json", "Level_2.1.pvr"])
+        #expect(directory.files(in: "Atlases") == ["Level_2.1.json", "Level_2.1.pvr.lzfse"])
         #expect(
           pack("Art/Level_2", in: directory, "--names-out", directory.path("Content")) == 0)
-        #expect(directory.files(in: "Atlases") == ["Level_2.1.json", "Level_2.1.pvr"])
+        #expect(directory.files(in: "Atlases") == ["Level_2.1.json", "Level_2.1.pvr.lzfse"])
         #expect(directory.files(in: "Content") == ["Level2Sprite.swift"])
       }
 
@@ -246,8 +246,8 @@
           let png = directory.path("page_\(page).png")
           #expect(
             CommandLineTool.run([
-              "convert", "--page", directory.path("Atlases/Cards.\(page).pvr"), "--out", png,
-              "--quiet",
+              "convert", "--page", directory.path("Atlases/Cards.\(page).pvr.lzfse"),
+              "--out", png, "--quiet",
             ]) == 0)
           #expect(
             CommandLineTool.run([

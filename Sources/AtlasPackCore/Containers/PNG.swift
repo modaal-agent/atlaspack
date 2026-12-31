@@ -64,15 +64,8 @@ public enum ImageHeader {
     defer { try? handle.close() }
     let prefix = try handle.read(upToCount: PVR.headerLength + 64) ?? Data()
 
-    if prefix.count >= 8, Array(prefix.prefix(8)) == PNG.signature {
-      return try PNG.readHeader(prefix).size
-    }
-    if prefix.count >= 4 {
-      let magic = prefix.withUnsafeBytes { raw in
-        raw.loadUnaligned(fromByteOffset: raw.startIndex, as: UInt32.self).littleEndian
-      }
-      if magic == PVR.magic { return try PVR.readHeader(prefix).size }
-    }
+    if prefix.starts(with: PNG.signature) { return try PNG.readHeader(prefix).size }
+    if PageFile.isPage(prefix) { return try PageFile.readHeader(prefix).header.size }
     throw ContractError(
       url.lastPathComponent,
       """

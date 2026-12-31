@@ -42,7 +42,36 @@ enum Output {
   }
 
   static func formatBytes(_ count: Int) -> String {
-    String(format: "%.2f MiB", Double(count) / (1024 * 1024))
+    let kibibytes = Double(count) / 1024
+    return kibibytes < 1024
+      ? String(format: "%.1f KiB", kibibytes) : String(format: "%.2f MiB", kibibytes / 1024)
+  }
+}
+
+extension Arguments {
+  /// The form that `--compression` names; nil without the option.
+  func compression() throws -> PageCompression? {
+    guard let name = string("compression") else { return nil }
+    guard let compression = PageCompression(rawValue: name) else {
+      throw UsageError("--compression takes \(PageCompression.names), got '\(name)'")
+    }
+    return compression
+  }
+
+  /// How to store an atlas's pages in `directory`: as the call says, or else as
+  /// the settings beside its artwork say.
+  func compression(_ settings: PackSettings?, in directory: URL) throws -> PageCompression {
+    if let named = try compression() ?? settings?.compression { return named }
+    let compression = AtlasLayout.defaultCompression(in: directory)
+    if compression == .none {
+      Output.info(
+        """
+        note: the pages in \(directory.lastPathComponent) are not packed, so these are not \
+        either. --compression lzfse packs them, for a loader that reads contract \
+        \(PageCompression.lzfse.contractVersion).
+        """)
+    }
+    return compression
   }
 }
 
@@ -86,6 +115,21 @@ func writeIfChanged(_ data: Data, to url: URL) throws -> Bool {
   if let existing = try? Data(contentsOf: url), existing == data { return false }
   try data.write(to: url, options: .atomic)
   return true
+}
+
+/// Removes the files of an atlas's pages that are not in `written`: pages it no
+/// longer has, and a page in another form. A loader counts the pages up from 1
+/// and would load the former with the new ones.
+func removeStalePages(
+  ofAtlas atlas: String, page: Int? = nil, written: Set<String>, in directory: URL
+) throws {
+  for file in try AtlasLayout.files(ofAtlas: atlas, in: directory)
+  where page == nil || file.page == page {
+    let name = file.url.lastPathComponent
+    guard !written.contains(name) else { continue }
+    try FileManager.default.removeItem(at: file.url)
+    Output.info("  removed \(name), which this atlas no longer has")
+  }
 }
 
 /// Writes the enum that names an atlas's sprites into `directory`, in the file

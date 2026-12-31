@@ -26,6 +26,13 @@
       try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
       return target
     }
+
+    /// Writes a picture as a page.
+    func write(_ image: RGBAImage, _ compression: PageCompression) throws -> URL {
+      let url = file("page.\(compression.fileExtension)")
+      try PageConverter.encode(image, compression).write(to: url)
+      return url
+    }
   }
 
   enum SpriteFactory {
@@ -67,6 +74,26 @@
       return image
     }
 
+    /// Soft colours under a soft round edge, as painted art has them, where
+    /// `pattern` is the noise that no format of blocks can keep. Not symmetric
+    /// either.
+    static func painting(width: Int, height: Int) -> RGBAImage {
+      var image = RGBAImage(width: width, height: height)
+      for y in 0..<height {
+        for x in 0..<width {
+          let u = Double(x) / Double(width)
+          let v = Double(y) / Double(height)
+          let radius = ((u - 0.5) * (u - 0.5) + (v - 0.5) * (v - 0.5)).squareRoot()
+          let alpha = min(max((0.5 - radius) * 8, 0), 1)
+          let offset = image.byteOffset(x: x, y: y)
+          for (channel, value) in [u, v * v, 1 - u * v, 1].enumerated() {
+            image.pixels[offset + channel] = UInt8((value * alpha * 255).rounded())
+          }
+        }
+      }
+      return image
+    }
+
     @discardableResult
     static func write(_ image: RGBAImage, named name: String, to directory: URL) throws
       -> URL
@@ -77,15 +104,15 @@
     }
   }
 
-  /// Writes an atlas the way `pack` lays it out.
-  func write(_ result: PackResult, to directory: URL) throws {
-    for page in result.pages {
-      let image = page.image
-      let pageURL = directory.appendingPathComponent(page.map.meta.image)
-      try PVR.encode(pixels: image.pixels, width: image.width, height: image.height)
-        .write(to: pageURL)
-      try page.map.encoded()
-        .write(to: pageURL.deletingPathExtension().appendingPathExtension("json"))
+  /// Packs the atlas `Test` and writes it the way `pack` lays it out.
+  func pack(_ sources: URL, _ options: PackOptions, to directory: URL) throws {
+    let result = try AtlasPacker(options: options).pack(
+      sourcesDirectory: sources, atlasName: "Test")
+    for (offset, page) in result.pages.enumerated() {
+      try PageConverter.encode(page.image, options.compression)
+        .write(to: directory.appendingPathComponent(page.map.meta.image))
+      let map = AtlasLayout.mapFilename(atlas: "Test", page: offset + 1)
+      try page.map.encoded().write(to: directory.appendingPathComponent(map))
     }
   }
 

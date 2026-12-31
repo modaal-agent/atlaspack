@@ -9,10 +9,11 @@ Two modes:
     Scripts/make-fixture-artwork.py sprites <dir> [count]
         PNG sprites, the input to `atlaspack pack`.
 
-    Scripts/make-fixture-artwork.py atlas <dir> [name]
+    Scripts/make-fixture-artwork.py atlas <dir> [name] [compression]
         A finished page and map — including a rotated frame — the input to
         `atlaspack verify`. Written by hand rather than packed, so it can be
         produced where `pack` cannot run: a page is a PVR header plus bytes.
+        The compression is one of `pack`'s: none (the default), lzfse, astc4x4.
 """
 
 from __future__ import annotations
@@ -90,22 +91,35 @@ def write_sprites(out: pathlib.Path, count: int) -> None:
     print(f"wrote {count} sprites to {out}")
 
 
-def write_atlas(out: pathlib.Path, name: str) -> None:
+def lzfse_block(data: bytes) -> bytes:
+    """An uncompressed block of an LZFSE stream, which takes no codec."""
+    return b"bvx-" + struct.pack("<I", len(data)) + data
+
+
+def write_atlas(out: pathlib.Path, name: str, compression: str) -> None:
     """A page and map with a rotated frame, buildable without an image decoder."""
     out.mkdir(parents=True, exist_ok=True)
     width = height = 64
+    is_astc = compression == "astc4x4"
+    is_packed = compression != "none"
 
-    # PVR v3: magic, flags(premultiplied), 'rgba', 8/8/8/8, sRGB, byte-norm,
+    # PVR v3: magic, flags(premultiplied), the pixel format, sRGB, byte-norm,
     # height, width, depth/surfaces/faces/mips, metadata length. Height
-    # precedes width.
+    # precedes width. The format is 'rgba' and 8/8/8/8, or the number of ASTC 4x4.
+    pixel_format = (27, 0) if is_astc else (0x61626772, 0x08080808)
     header = struct.pack(
         "<IIIIIIIIIIIII",
-        0x03525650, 2, 0x61626772, 0x08080808, 1, 0,
+        0x03525650, 2, *pixel_format, 1, 0,
         height, width, 1, 1, 1, 1, 15,
     )
     # Orientation metadata: fourCC 'PVR\3', key 3, 3 bytes, y = Down.
-    meta = bytes([0x50, 0x56, 0x52, 0x03]) + struct.pack("<II", 3, 3) + bytes([0, 1, 0])
-    (out / f"{name}.1.pvr").write_bytes(header + meta + b"\x00" * (width * height * 4))
+    header += bytes([0x50, 0x56, 0x52, 0x03]) + struct.pack("<II", 3, 3) + bytes([0, 1, 0])
+    # A block of 4x4 ASTC pixels takes as much as four RGBA ones.
+    pixels = b"\x00" * (width * height * (1 if is_astc else 4))
+    image = f"{name}.1.pvr.lzfse" if is_packed else f"{name}.1.pvr"
+    (out / image).write_bytes(
+        lzfse_block(header) + lzfse_block(pixels) + b"bvx$" if is_packed else header + pixels
+    )
 
     def frame(x, y, w, h, rotated=False):
         return {
@@ -128,9 +142,9 @@ def write_atlas(out: pathlib.Path, name: str) -> None:
                 },
                 "meta": {
                     "app": "atlaspack",
-                    "version": "1.0",
-                    "image": f"{name}.1.pvr",
-                    "format": "RGBA8888",
+                    "version": "1.1" if is_packed else "1.0",
+                    "image": image,
+                    "format": "ASTC_4x4" if is_astc else "RGBA8888",
                     "size": {"w": width, "h": height},
                     "scale": "1",
                     "modaal": {
@@ -158,7 +172,8 @@ def main() -> int:
     if mode == "sprites":
         write_sprites(out, int(sys.argv[3]) if len(sys.argv) > 3 else 8)
     elif mode == "atlas":
-        write_atlas(out, sys.argv[3] if len(sys.argv) > 3 else "Smoke")
+        name = sys.argv[3] if len(sys.argv) > 3 else "Smoke"
+        write_atlas(out, name, sys.argv[4] if len(sys.argv) > 4 else "none")
     else:
         print(f"unknown mode '{mode}'", file=sys.stderr)
         return 2

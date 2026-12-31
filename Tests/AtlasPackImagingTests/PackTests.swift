@@ -271,16 +271,17 @@
     }
 
     @Test(
-      "packed output satisfies the contract it was written against", arguments: [false, true])
-    func packedOutputValidates(rotateAndTrim: Bool) throws {
+      "packed output satisfies the contract it was written against",
+      arguments: [false, true], PageCompression.allCases)
+    func packedOutputValidates(rotateAndTrim: Bool, compression: PageCompression) throws {
       let directory = try TemporaryDirectory()
       defer { directory.cleanUp() }
       let artwork = try makeArtwork(in: directory, count: 14)
       let out = try directory.subdirectory("Atlases")
 
-      try write(
-        AtlasPacker(options: turning(rotateAndTrim, trimming: rotateAndTrim)).pack(
-          sourcesDirectory: artwork.url, atlasName: "Test"), to: out)
+      var options = turning(rotateAndTrim, trimming: rotateAndTrim)
+      options.compression = compression
+      try pack(artwork.url, options, to: out)
 
       let atlases = try AtlasLayout.load(paths: [out])
       let diagnostics = AtlasValidator().validate(
@@ -368,7 +369,7 @@
       #expect(result.pages.map { $0.map.meta.modaal?.page } == Array(1...result.pages.count))
       #expect(
         result.pages.map(\.map.meta.image)
-          == (1...result.pages.count).map { "Test.\($0).pvr" })
+          == (1...result.pages.count).map { "Test.\($0).pvr.lzfse" })
       #expect(Set(result.pages.map { $0.map.meta.modaal?.sourceDigest }).count == 1)
     }
 
@@ -392,9 +393,7 @@
       defer { directory.cleanUp() }
       let artwork = try makeArtwork(in: directory)
       let out = try directory.subdirectory("Atlases")
-      try write(
-        AtlasPacker(options: smallPages).pack(
-          sourcesDirectory: artwork.url, atlasName: "Test"), to: out)
+      try pack(artwork.url, smallPages, to: out)
 
       let atlases = try AtlasLayout.load(paths: [out])
       let diagnostics = AtlasValidator().validate(

@@ -13,26 +13,86 @@
   /// setting (data format) and puts premultiplication, sRGB tagging and
   /// orientation metadata in one place that is tested.
   public enum PageConverter {
-    /// PNG (or anything ImageIO reads) → premultiplied RGBA8888 PVR v3.
-    public static func encodePVR(from imageURL: URL, to pvrURL: URL) throws -> PixelSize {
-      let image = try RGBAImage.load(contentsOf: imageURL)
-      let data = try PVR.encode(
-        pixels: image.pixels,
-        width: image.width,
-        height: image.height,
-        premultiplied: true,
-        sRGB: true)
-      try data.write(to: pvrURL, options: .atomic)
-      return image.size
+    /// The file of a page with these pixels.
+    public static func encode(_ image: RGBAImage, _ compression: PageCompression) throws -> Data {
+      let pixels =
+        compression.format == .astc4x4 ? try ASTC.encode(image) : Data(image.pixels)
+      return try file(pixels: pixels, image.size, compression)
     }
 
-    /// PVR → PNG, for looking at what actually got packed.
-    public static func decodeToPNG(from pvrURL: URL, to pngURL: URL) throws -> PixelSize {
-      let data = try Data(contentsOf: pvrURL)
-      let (header, pixels) = try PVR.decodePixels(data)
-      let image = try RGBAImage(width: header.width, height: header.height, pixels: pixels)
-      try image.writePNG(to: pngURL)
-      return image.size
+    /// A page to convert: an image, or a page of the contract.
+    public struct Source {
+      private enum Content {
+        case image(RGBAImage)
+        case page(PageFile)
+      }
+      private let content: Content
+
+      public init(contentsOf url: URL) throws {
+        guard PageFile.isPage(url) else {
+          content = .image(try RGBAImage.load(contentsOf: url))
+          return
+        }
+        let page: PageFile
+        do {
+          page = try PageFile(contentsOf: url)
+        } catch let error as ContractError {
+          throw ContractError(url.lastPathComponent, error.description)
+        }
+        guard page.header.premultiplied, page.header.isSRGB else {
+          throw ContractError(
+            url.lastPathComponent,
+            """
+            is a PVR that is not premultiplied sRGB. Convert from the PNG the \
+            packer produced instead, so premultiplication happens here.
+            """)
+        }
+        content = .page(page)
+      }
+
+      public var size: PixelSize {
+        switch content {
+        case .image(let image): return image.size
+        case .page(let page): return page.header.size
+        }
+      }
+
+      /// The pixels, as a loader gets them.
+      public func image() throws -> RGBAImage {
+        switch content {
+        case .image(let image): return image
+        case .page(let page): return try PageConverter.decode(page)
+        }
+      }
+
+      /// The file of the page. Blocks that are ASTC already stay as they are:
+      /// made again, they would lose a little more.
+      public func encoded(_ compression: PageCompression) throws -> Data {
+        if case .page(let page) = content, page.header.format == compression.format {
+          return try PageConverter.file(pixels: page.pixels(), size, compression)
+        }
+        return try PageConverter.encode(image(), compression)
+      }
+    }
+
+    /// The pixels of a page's file, as a loader gets them.
+    static func decode(_ page: PageFile) throws -> RGBAImage {
+      let pixels = try page.pixels()
+      switch page.header.format {
+      case .rgba8888:
+        return try RGBAImage(
+          width: page.header.width, height: page.header.height, pixels: [UInt8](pixels))
+      case .astc4x4:
+        return try ASTC.decode(pixels, size: page.header.size)
+      }
+    }
+
+    private static func file(
+      pixels: Data, _ size: PixelSize, _ compression: PageCompression
+    ) throws -> Data {
+      let container = try PVR.encode(
+        pixels: pixels, width: size.w, height: size.h, format: compression.format)
+      return compression.isPacked ? try PageFile.pack(container) : container
     }
   }
 
@@ -43,8 +103,8 @@
     public var canInspectPixels: Bool { true }
 
     public func size(ofFileAt url: URL) throws -> PixelSize {
-      // Headers first: reading dimensions out of a 28 MB page should not
-      // decode it.
+      if PageFile.isPage(url) { return try ImageHeader.size(ofFileAt: url) }
+      // Headers first: the dimensions of an image take no decoding.
       if let size = try? ImageHeader.size(ofFileAt: url) { return size }
       return try RGBAImage.load(contentsOf: url).size
     }

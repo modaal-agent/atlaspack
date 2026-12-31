@@ -21,7 +21,7 @@ enum ConvertCommand {
     summary: "Bring another packer's page and map onto the contract.",
     usage: [
       "convert --map <file> --page <file> --out <dir> [options]",
-      "convert --page <in.png|in.pvr> --out <out.pvr|out.png>",
+      "convert --page <file> --out <out.pvr.lzfse|out.pvr|out.png> [options]",
       "convert --map <file> --out <map.json> [options]",
     ],
     details: """
@@ -29,22 +29,28 @@ enum ConvertCommand {
       the page into a PVR, normalizes the map, stamps the contract's metadata and
       writes the name enum.
 
+      A page alone becomes a page of the contract, or a .png to look at.
+
       An export of several pages takes one call per page, --page-index 1, 2, …;
       each call checks its page, and the enum names the sprites of every page in
       --out. Run `atlaspack verify` on --out after the last one.
       """,
     options: [
       OptionSpec("map", "file", "The export's map: .json (hash) or an APPL .plist."),
-      OptionSpec("page", "file", "The export's page: .png, or a .pvr that is premultiplied sRGB."),
+      OptionSpec(
+        "page", "file",
+        "The export's page: .png, or a page of this tool: .pvr or\n.pvr.lzfse, premultiplied sRGB."),
       OptionSpec("out", "path", "The directory, or with one input the file, to write. Required."),
       OptionSpec("page-index", "n", "The number of this page in the atlas (default 1)."),
       OptionSpec("name", "atlas", "The atlas's name (default: the map's file name)."),
       OptionSpec(
         "sources", "dir",
         "The artwork, e.g. Art/<Atlas>. Records its digest, which\n"
-          + "`verify --sources` compares."),
+          + "`verify --sources` compares, and reads the compression that\n"
+          + "its \(PackSettings.filename) names."),
       OptionSpec("names-out", "dir", "Where the name enum goes (default: --out)."),
       OptionSpec("no-names", nil, "Write no name enum."),
+      .compression,
       .quiet,
     ])
 
@@ -60,7 +66,7 @@ enum ConvertCommand {
       throw Arguments.UsageError("convert needs --map, --page, or both")
     case (nil, .some(let page)):
       try PlatformSupport.requireImaging("convert")
-      return try convertPageOnly(from: page, to: outPath)
+      return try convertPageOnly(from: page, to: outPath, compression: arguments.compression())
     case (.some(let map), nil):
       return try convertMapOnly(from: map, to: outPath, arguments: arguments)
     case (.some(let map), .some(let page)):
@@ -71,27 +77,35 @@ enum ConvertCommand {
 
   // MARK: - Page only
 
-  private static func convertPageOnly(from input: URL, to output: URL) throws -> Int32 {
+  private static func convertPageOnly(
+    from input: URL, to output: URL, compression: PageCompression?
+  ) throws -> Int32 {
     #if canImport(ImageIO)
-      let outputExtension = output.pathExtension.lowercased()
-      let size: PixelSize
-      switch outputExtension {
-      case "pvr":
-        size = try PageConverter.encodePVR(from: input, to: output)
-        Output.info(
-          "\(input.lastPathComponent) → \(output.lastPathComponent) "
-            + "(\(size.description), premultiplied sRGB RGBA8888)")
-      case "png":
-        size = try PageConverter.decodeToPNG(from: input, to: output)
-        Output.info(
-          "\(input.lastPathComponent) → \(output.lastPathComponent) (\(size.description))")
-      default:
-        throw Arguments.UsageError(
-          "--out must end in .pvr or .png, got '\(output.lastPathComponent)'")
+      let page = try PageConverter.Source(contentsOf: input)
+      let name = output.lastPathComponent
+      if output.pathExtension.lowercased() == "png" {
+        try page.image().writePNG(to: output)
+        Output.info("\(input.lastPathComponent) → \(name) (\(page.size.description))")
+        return 0
       }
+      // The file's name says whether the page is packed.
+      let compression =
+        compression ?? (output.pathExtension.lowercased() == "pvr" ? .none : .lzfse)
+      guard name.lowercased().hasSuffix("." + compression.fileExtension) else {
+        throw Arguments.UsageError(
+          """
+          --out must end in .png, .pvr.lzfse, or .pvr with the compression none, \
+          got '\(name)'
+          """)
+      }
+      let data = try page.encoded(compression)
+      try data.write(to: output, options: .atomic)
+      Output.info(
+        "\(input.lastPathComponent) → \(name) (\(page.size.description), premultiplied sRGB "
+          + "\(compression.format.rawValue), \(Output.formatBytes(data.count)))")
       return 0
     #else
-      _ = (input, output)
+      _ = (input, output, compression)
       return 1
     #endif
   }
@@ -116,7 +130,8 @@ enum ConvertCommand {
     }
     var map = loaded.maps[0]
     map.meta.image = AtlasLayout.pageFilename(
-      atlas: atlasName, page: try arguments.int("page-index", default: 1))
+      atlas: atlasName, page: try arguments.int("page-index", default: 1),
+      compression: try arguments.compression() ?? .none)
     try writeIfChanged(map.encoded(), to: output)
     Output.info(
       "\(input.lastPathComponent) → \(output.lastPathComponent) "
@@ -149,50 +164,37 @@ enum ConvertCommand {
       }
       var map = loaded.maps[0]
 
-      try FileManager.default.ensureDirectory(at: out)
-      let outPageURL = out.appendingPathComponent(
-        AtlasLayout.pageFilename(atlas: atlasName, page: pageIndex))
-      let outMapURL = out.appendingPathComponent(
-        AtlasLayout.mapFilename(atlas: atlasName, page: pageIndex))
-
-      let pageSize: PixelSize
-      if pageURL.pathExtension.lowercased() == "pvr" {
-        // Already a container: copy it through, but only if it is the shape the
-        // contract describes.
-        let header = try PVR.readHeader(ofFileAt: pageURL)
-        guard header.premultiplied, header.isSRGB else {
-          throw ContractError(
-            pageURL.lastPathComponent,
-            """
-            is a PVR that is not premultiplied sRGB. Convert from the PNG the \
-            packer produced instead, so premultiplication happens here.
-            """)
-        }
-        try writeIfChanged(try Data(contentsOf: pageURL), to: outPageURL)
-        pageSize = header.size
-      } else {
-        pageSize = try PageConverter.encodePVR(from: pageURL, to: outPageURL)
-      }
-
-      guard pageSize == map.meta.size else {
+      let page = try PageConverter.Source(contentsOf: pageURL)
+      guard page.size == map.meta.size else {
         throw ContractError(
           "",
           """
           the map says the page is \(map.meta.size.description) but \
-          \(pageURL.lastPathComponent) is \(pageSize.description). They are not \
+          \(pageURL.lastPathComponent) is \(page.size.description). They are not \
           a matching pair.
           """)
       }
 
       var digest: String?
+      var settings: PackSettings?
       if let sourcesDirectory = arguments.url("sources") {
         digest = try SourceDigest.compute(forDirectory: sourcesDirectory)
+        settings = try PackSettings(ofSources: sourcesDirectory)
       }
 
+      try FileManager.default.ensureDirectory(at: out)
+      let compression = try arguments.compression(settings, in: out)
+      let outPageURL = out.appendingPathComponent(
+        AtlasLayout.pageFilename(atlas: atlasName, page: pageIndex, compression: compression))
+      let outMapURL = out.appendingPathComponent(
+        AtlasLayout.mapFilename(atlas: atlasName, page: pageIndex))
+      let data = try page.encoded(compression)
+      try writeIfChanged(data, to: outPageURL)
+
       map.meta.app = ContractVersion.writerName
-      map.meta.version = ContractVersion.current
+      map.meta.version = compression.contractVersion
       map.meta.image = outPageURL.lastPathComponent
-      map.meta.format = "RGBA8888"
+      map.meta.format = compression.format.rawValue
       map.meta.modaal = ModaalMeta(
         premultiplied: true,
         colorSpace: "sRGB",
@@ -206,10 +208,13 @@ enum ConvertCommand {
         converted \(map.entries.count) sprites \
         (\(map.entries.filter { $0.frame.rotated }.count) rotated, \
         \(map.entries.filter { $0.frame.trimmed }.count) trimmed)
-          \(outPageURL.lastPathComponent) — \(pageSize.description), \
-        \(Output.formatBytes(pageSize.area * 4)) decoded
+          \(outPageURL.lastPathComponent) — \(page.size.description), \
+        \(Output.formatBytes(data.count)), \(Output.formatBytes(page.size.area * 4)) decoded
           \(outMapURL.lastPathComponent)
         """)
+      try removeStalePages(
+        ofAtlas: atlasName, page: pageIndex,
+        written: [outPageURL.lastPathComponent, outMapURL.lastPathComponent], in: out)
 
       let atlas = try AtlasLayout.load(paths: [outMapURL])[0]
       if !arguments.has("no-names") {
@@ -231,10 +236,10 @@ enum ConvertCommand {
       // This page alone: the others can still be those of an earlier export.
       var options = ValidationOptions()
       options.isWholeAtlas = false
-      let page = AtlasDocument(
+      let converted = AtlasDocument(
         name: atlasName, pages: atlas.pages.filter { $0.index == pageIndex })
       let diagnostics = AtlasValidator(options: options).validate(
-        page, sourcesDirectory: arguments.url("sources"), probe: ImageIOSpriteProbe())
+        converted, sourcesDirectory: arguments.url("sources"), probe: ImageIOSpriteProbe())
       if Output.report(diagnostics, header: "verify:") { return 1 }
       return 0
     #else

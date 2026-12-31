@@ -211,9 +211,15 @@ public struct ModaalMeta: Sendable, Equatable {
   ]
 }
 
-/// The contract version this build writes and accepts.
+/// The versions of the contract.
+///
+/// 1.1 has packed pages. A map says 1.1 only when its page is one, so whatever
+/// reads 1.0 goes on reading the atlases that need no more.
 public enum ContractVersion {
-  public static let current = "1.0"
+  /// The newest one this build writes.
+  public static let current = "1.1"
+  /// Those it reads.
+  static let known = ["1.0", "1.1"]
   public static let writerName = "atlaspack"
 }
 

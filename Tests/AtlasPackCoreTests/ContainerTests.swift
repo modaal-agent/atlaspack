@@ -39,21 +39,35 @@ struct PVRTests {
     let width = 7
     let height = 5
     let pixels = (0..<(width * height * 4)).map { UInt8($0 % 256) }
-    let data = try PVR.encode(pixels: pixels, width: width, height: height)
+    let page = try PageFile(PVR.encode(pixels: pixels, width: width, height: height))
 
-    let (header, decoded) = try PVR.decodePixels(data)
-    #expect(header.width == width)
-    #expect(header.height == height)
-    #expect(header.premultiplied)
-    #expect(header.isSRGB)
-    #expect(header.pixelDataOffset == 67)
-    #expect(decoded == pixels)
+    #expect(!page.isPacked)
+    #expect(page.header.width == width)
+    #expect(page.header.height == height)
+    #expect(page.header.format == .rgba8888)
+    #expect(page.header.premultiplied)
+    #expect(page.header.isSRGB)
+    #expect(page.header.pixelDataOffset == 67)
+    #expect(try [UInt8](page.pixels()) == pixels)
+  }
+
+  /// PVR numbers its compressed formats; ASTC 4×4 is 27.
+  @Test("an ASTC page has a block of 16 bytes per 4×4 pixels, also at its edges")
+  func astcHeader() throws {
+    let pixels = [UInt8](repeating: 0, count: 3 * 2 * 16)
+    let data = try PVR.encode(pixels: pixels, width: 9, height: 8, format: .astc4x4)
+    #expect([UInt8](data)[8..<16] == [27, 0, 0, 0, 0, 0, 0, 0])
+    #expect(try PageFile(data).header.format == .astc4x4)
+    #expect(try PageFile(data).pixels().count == 96)
+    #expect(throws: ContractError.self) {
+      try PVR.encode(pixels: pixels, width: 8, height: 8, format: .astc4x4)
+    }
   }
 
   @Test("a wrong-sized pixel buffer is refused")
   func rejectsWrongPixelCount() {
     #expect(throws: ContractError.self) {
-      try PVR.encode(pixels: [0, 0, 0], width: 4, height: 4)
+      try PVR.encode(pixels: [UInt8]([0, 0, 0]), width: 4, height: 4)
     }
   }
 
@@ -67,8 +81,8 @@ struct PVRTests {
   @Test("a truncated file is refused rather than mis-read")
   func rejectsTruncatedFile() throws {
     let data = try PVR.encode(pixels: [UInt8](repeating: 0, count: 64), width: 4, height: 4)
-    #expect(throws: ContractError.self) {
-      try PVR.decodePixels(data.prefix(80))
+    for length in [0, 51, 60, 80] {
+      #expect(throws: ContractError.self) { try PageFile(data.prefix(length)).pixels() }
     }
   }
 
@@ -126,8 +140,10 @@ struct PNGTests {
   func readsBothContainers() throws {
     let directory = try TemporaryDirectory()
     defer { directory.cleanUp() }
-    let pvr = try directory.writePage("page.pvr", width: 12, height: 9)
-    #expect(try ImageHeader.size(ofFileAt: pvr) == PixelSize(w: 12, h: 9))
+    for compression in PageCompression.allCases {
+      let page = try directory.writePage("page", width: 12, height: 9, compression: compression)
+      #expect(try ImageHeader.size(ofFileAt: page) == PixelSize(w: 12, h: 9))
+    }
 
     let png = directory.file("page.png")
     try pngHeader(width: 21, height: 17).write(to: png)

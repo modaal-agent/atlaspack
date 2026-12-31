@@ -34,10 +34,11 @@
 
     @Test(
       "sprites keep the padding between them and the border to the edge",
-      arguments: [false, true])
-    func gapsAreKept(rotate: Bool) throws {
+      arguments: [false, true], [PageCompression.lzfse, .astc4x4])
+    func gapsAreKept(rotate: Bool, compression: PageCompression) throws {
       var options = PackOptions()
       options.rotate = rotate
+      options.compression = compression
       options.maxPageDimension = 256
       options.padding = 6
       options.border = 3
@@ -62,6 +63,34 @@
           for other in rects[(index + 1)...] {
             let otherWithGap = PixelRect(x: other.x, y: other.y, w: other.w + 6, h: other.h + 6)
             #expect(withGap.intersectionArea(with: otherWithGap) == 0)
+          }
+        }
+      }
+    }
+
+    /// A block stores what its pixels have in common. With two sprites in one,
+    /// each would get colours of the other at its edge.
+    @Test("no block of an ASTC page has pixels of two sprites", arguments: [false, true], 0...3)
+    func blocksHoldOneSprite(rotate: Bool, extrude: Int) throws {
+      var options = PackOptions()
+      options.compression = .astc4x4
+      options.rotate = rotate
+      options.maxPageDimension = 250
+      options.extrude = extrude
+      options.padding = 2 * extrude
+      options.border = extrude + 1
+
+      let pages = try PageSearch(sprites: sprites(scattered(60, upTo: 90)), options: options)
+        .pages()
+      #expect(pages.count > 1)
+      for page in pages {
+        let blocksInARow = page.size.w / 4 + 1
+        var taken: Set<Int> = []
+        for rect in page.placements.values.map(\.rect) {
+          for y in (rect.y - extrude) / 4...(rect.maxY + extrude - 1) / 4 {
+            for x in (rect.x - extrude) / 4...(rect.maxX + extrude - 1) / 4 {
+              #expect(taken.insert(y * blocksInARow + x).inserted)
+            }
           }
         }
       }
@@ -158,16 +187,20 @@
       #expect(pages[1].size == PixelSize(w: 64, h: 64))
     }
 
-    @Test("a sprite can be as large as a page allows, and not a pixel larger")
-    func largestSprite() throws {
+    /// In an ASTC page, a sprite and its padding take whole blocks.
+    @Test(
+      "a sprite can be as large as a page allows, and not a pixel larger",
+      arguments: [(PageCompression.lzfse, 60), (.astc4x4, 58)])
+    func largestSprite(compression: PageCompression, largest: Int) throws {
       var options = PackOptions()
+      options.compression = compression
       options.maxPageDimension = 64
-      let largest = 64 - 2 * options.border - options.padding
 
       let pages = try PageSearch(
         sprites: sprites([(largest, largest), (largest, 5)]), options: options
       ).pages()
-      #expect(pages.map(\.size.w) == [64, 64])
+      #expect(pages.map(\.placements.count) == [1, 1])
+      #expect(pages.allSatisfy { $0.size.w <= 64 && $0.size.h <= 64 })
 
       do {
         _ = try PageSearch(sprites: sprites([(largest + 1, 5)]), options: options)

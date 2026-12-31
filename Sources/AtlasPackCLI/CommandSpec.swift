@@ -17,6 +17,16 @@ struct OptionSpec: Sendable {
   }
 
   static let quiet = OptionSpec("quiet", nil, "Print warnings and errors only.")
+
+  static let compression = OptionSpec(
+    "compression", "form",
+    """
+    How the pages are stored. lzfse packs their pixels without
+    a loss. astc4x4 is about half as large, and changes the
+    picture a little. none leaves the pixels as they are.
+    Default: lzfse, or none in a directory whose pages are
+    all .pvr files.
+    """)
 }
 
 /// What a subcommand takes and what its help says.

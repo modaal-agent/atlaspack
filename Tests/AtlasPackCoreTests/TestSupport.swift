@@ -24,22 +24,30 @@ struct TemporaryDirectory {
   /// A page of flat colour, written as a real PVR — no image decoder needed,
   /// which is what lets these tests run on Linux.
   ///
-  /// `pixels` defaults to fully transparent black, which satisfies every
+  /// `pixels` defaults to zeros, which are transparent black and satisfy every
   /// encoding check trivially; pass your own to exercise one.
   @discardableResult
   func writePage(
     _ name: String, width: Int, height: Int, premultiplied: Bool = true, sRGB: Bool = true,
-    pixels: [UInt8]? = nil
+    pixels: [UInt8]? = nil, compression: PageCompression = .none
   )
     throws -> URL
   {
-    let pixels = pixels ?? [UInt8](repeating: 0, count: width * height * 4)
-    let data = try PVR.encode(
-      pixels: pixels, width: width, height: height,
-      premultiplied: premultiplied, sRGB: sRGB)
+    let byteCount = compression.format.byteCount(PixelSize(w: width, h: height))
+    let container = try PVR.encode(
+      pixels: pixels ?? [UInt8](repeating: 0, count: byteCount), width: width, height: height,
+      format: compression.format, premultiplied: premultiplied, sRGB: sRGB)
     let target = file(name)
-    try data.write(to: target)
+    try (compression.isPacked ? Self.packed(container) : container).write(to: target)
     return target
+  }
+
+  /// A packed page of uncompressed blocks. LZFSE has them for bytes that would
+  /// not become fewer, and they take no codec.
+  static func packed(_ container: Data) throws -> Data {
+    let start = try PVR.readHeader(container).pixelDataOffset
+    return LZFSE.plainBlock(container.prefix(start))
+      + LZFSE.plainBlock(container.dropFirst(start)) + Data("bvx$".utf8)
   }
 
   /// One image in two encodings, for the premultiplication checks.
@@ -126,6 +134,7 @@ enum MapFixture {
     page: Int = 1,
     app: String = "atlaspack",
     version: String = "1.0",
+    format: String = "RGBA8888",
     scale: String = "1",
     digest: String? = nil,
     includeModaal: Bool = true
@@ -172,7 +181,7 @@ enum MapFixture {
           "app": "\(app)",
           "version": "\(version)",
           "image": "\(image)",
-          "format": "RGBA8888",
+          "format": "\(format)",
           "size": {"w":\(pageWidth),"h":\(pageHeight)},
           "scale": "\(scale)"\(modaal)
         }
