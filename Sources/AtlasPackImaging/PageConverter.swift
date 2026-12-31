@@ -28,7 +28,10 @@
       }
       private let content: Content
 
-      public init(contentsOf url: URL) throws {
+      /// - Parameter isOfContract: Whether the page is one of this contract, whose
+      ///   top row comes first. Another packer's `.pvr` has its rows in the order
+      ///   that its metadata says.
+      public init(contentsOf url: URL, isOfContract: Bool = true) throws {
         guard PageFile.isPage(url) else {
           content = .image(try RGBAImage.load(contentsOf: url))
           return
@@ -47,7 +50,9 @@
             packer produced instead, so premultiplication happens here.
             """)
         }
-        content = .page(page)
+        content =
+          !isOfContract && page.header.saysBottomRowFirst
+          ? .image(try PageConverter.decode(page).upsideDown()) : .page(page)
       }
 
       public var size: PixelSize {

@@ -8,9 +8,8 @@ import Testing
 
 @Suite("PVR v3 container")
 struct PVRTests {
-  /// The exact bytes the incumbent pipeline's shipped pages carry, read off
-  /// `Backgrounds.1.pvr` (3792×1858). `convert` has to reproduce this shape or
-  /// the migrated pages are not the same artifact.
+  /// The bytes that TexturePacker writes for a page of 3792×1858, but for the
+  /// order of the rows: its page has the bottom row first and says so.
   @Test("the header matches the shape shipped pages use")
   func headerMatchesShippedPages() throws {
     let header = PVR.header(width: 3792, height: 1858, premultiplied: true, sRGB: true)
@@ -27,11 +26,28 @@ struct PVRTests {
     #expect(Array(bytes[24..<28]) == [0x42, 0x07, 0, 0])  // 1858
     #expect(Array(bytes[28..<32]) == [0xD0, 0x0E, 0, 0])  // 3792
     #expect(Array(bytes[48..<52]) == [15, 0, 0, 0])  // metadata length
-    // Orientation: fourCC 'PVR\3', key 3, 3 bytes, y = Down (top row first).
+    // Orientation: fourCC 'PVR\3', key 3, 3 bytes, y = down (top row first).
     #expect(Array(bytes[52..<56]) == [0x50, 0x56, 0x52, 0x03])
     #expect(Array(bytes[56..<60]) == [3, 0, 0, 0])
     #expect(Array(bytes[60..<64]) == [3, 0, 0, 0])
-    #expect(Array(bytes[64..<67]) == [0x00, 0x01, 0x00])
+    #expect(Array(bytes[64..<67]) == [0x00, 0x00, 0x00])
+  }
+
+  @Test("the orientation metadata says which row comes first")
+  func rowOrder() throws {
+    func saysBottomRowFirst(_ metadata: some Collection<UInt8>) throws -> Bool {
+      var data = PVR.header(width: 4, height: 4, premultiplied: true, sRGB: true).prefix(48)
+      data.append(contentsOf: [UInt8(metadata.count), 0, 0, 0] + metadata)
+      return try PVR.readHeader(data).saysBottomRowFirst
+    }
+    let other: [UInt8] = [0x50, 0x56, 0x52, 0x03, 4, 0, 0, 0, 2, 0, 0, 0, 1, 1]
+    let up = PVR.orientationMetadata.dropLast(2) + [1, 0]
+    #expect(try !saysBottomRowFirst(PVR.orientationMetadata))
+    #expect(try saysBottomRowFirst(up))
+    #expect(try saysBottomRowFirst(other + up))
+    #expect(try !saysBottomRowFirst(other))
+    #expect(try !saysBottomRowFirst([]))
+    #expect(try !saysBottomRowFirst(up.dropLast(2)))
   }
 
   @Test("a page round-trips through encode and decode")

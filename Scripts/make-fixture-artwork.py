@@ -113,7 +113,7 @@ def write_atlas(out: pathlib.Path, name: str, compression: str) -> None:
         height, width, 1, 1, 1, 1, 15,
     )
     # Orientation metadata: fourCC 'PVR\3', key 3, 3 bytes, y = Down.
-    header += bytes([0x50, 0x56, 0x52, 0x03]) + struct.pack("<II", 3, 3) + bytes([0, 1, 0])
+    header += bytes([0x50, 0x56, 0x52, 0x03]) + struct.pack("<II", 3, 3) + bytes([0, 0, 0])
     # A block of 4x4 ASTC pixels takes as much as four RGBA ones.
     pixels = b"\x00" * (width * height * (1 if is_astc else 4))
     image = f"{name}.1.pvr.lzfse" if is_packed else f"{name}.1.pvr"

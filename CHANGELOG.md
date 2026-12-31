@@ -86,6 +86,16 @@
   Two names that give one case, such as `leaf0` and `leaf_0`, leave the atlas as
   it was.
 
+- **`convert` reads the rows of another packer's `.pvr` in the order that its
+  metadata gives.** TexturePacker can store the bottom row first. Such a page was
+  read as if its top row came first, so each sprite of the converted atlas showed
+  another part of the page, and no check reported it.
+
+- **The orientation metadata of a page says that its top row comes first**, which
+  is the order the contract has. The pages of 0.1 have the same order and say the
+  opposite. Loaders that follow the contract do not read this metadata, and a
+  viewer that does shows a page the right way up.
+
 - `pack` refuses a sprite that fits no page with the largest size one can have.
 
 ### Measured

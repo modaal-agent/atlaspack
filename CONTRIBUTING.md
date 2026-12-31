@@ -134,7 +134,7 @@ A standard SwiftPM package:
 
 ```sh
 swift build
-swift test                 # 173 tests on macOS
+swift test                 # 175 tests on macOS
 swift build -c release
 ```
 
@@ -148,7 +148,7 @@ docker run --rm -v "$PWD":/src -w /src swift:6.1 \
             swift test --scratch-path /tmp/lb'
 ```
 
-That runs the 113 portable tests — the Imaging target, its tests and the tests of
+That runs the 114 portable tests — the Imaging target, its tests and the tests of
 `pack` and `convert` compile to nothing where ImageIO is absent, which is the
 intended shape rather than a gap.
 

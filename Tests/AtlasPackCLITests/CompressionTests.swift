@@ -28,9 +28,10 @@
         CommandLineTool.run(["convert", "--quiet"] + options)
       }
 
+      private func url(_ name: String) -> URL { URL(fileURLWithPath: directory.path(name)) }
+
       private func settings(_ text: String) throws {
-        try Data(text.utf8).write(
-          to: URL(fileURLWithPath: directory.path("Art/Cards/atlaspack.json")))
+        try Data(text.utf8).write(to: url("Art/Cards/atlaspack.json"))
       }
 
       /// The page's file and what its map says of it: "Cards.1.pvr 1.0 RGBA8888".
@@ -135,6 +136,41 @@
         try settings(#"{"compression": "astc4x4"}"#)
         #expect(convertAtlas() == 0)
         #expect(try page(in: "Converted") == astc)
+      }
+
+      /// TexturePacker can store the bottom row first. Its map counts from the top
+      /// all the same, so with the rows taken as they come each sprite would be
+      /// another part of the page, and nothing would say so.
+      @Test("the rows of another packer's .pvr come in the order its metadata says")
+      func bottomRowFirst() throws {
+        defer { directory.cleanUp() }
+        #expect(pack("--compression", "none") == 0)
+        var map = try AtlasMap.decode(Data(directory.text("Atlases/Cards.1.json").utf8))
+        let own = try Data(contentsOf: url("Atlases/Cards.1.pvr"))
+        let start = own.count - map.meta.size.area * 4
+        let row = map.meta.size.w * 4
+        let rows = stride(from: start, to: own.count, by: row).map { own[$0..<$0 + row] }
+
+        /// Converts a page with these rows and gives the pixels that come out.
+        func converted(_ rows: some Sequence<Data>) throws -> Data {
+          var page = own.prefix(start)
+          page[start - 2] = 1  // The rows go up.
+          for row in rows { page.append(row) }
+          try FileManager.default.createDirectory(
+            at: url("Export"), withIntermediateDirectories: true)
+          try page.write(to: url("Export/Cards.1.pvr"))
+          try map.encoded().write(to: url("Export/Cards.1.json"))
+          #expect(
+            convert(
+              "--map", directory.path("Export/Cards.1.json"), "--page",
+              directory.path("Export/Cards.1.pvr"), "--out", directory.path("Converted"),
+              "--name", "Cards", "--compression", "none") == 0)
+          return try PageFile(contentsOf: url("Converted/Cards.1.pvr")).pixels()
+        }
+        // Pages of 0.1 say the same as TexturePacker's and have the top row first.
+        #expect(try converted(rows) == own.dropFirst(start))
+        map.meta.modaal = nil
+        #expect(try converted(rows.reversed()) == own.dropFirst(start))
       }
 
       @Test("a form the tool does not have, and a file that cannot hold it, are errors")

@@ -27,6 +27,9 @@ public enum PVR {
     public var width: Int
     public var height: Int
     public var metaDataSize: Int
+    /// Whether the orientation metadata says that the bottom row comes first. The
+    /// pages of atlaspack 0.1 say so as well, and have the top row first.
+    public var saysBottomRowFirst: Bool
 
     public var premultiplied: Bool { flags & PVR.premultipliedFlag != 0 }
     public var isSRGB: Bool { colourSpace == PVR.colourSpaceSRGB }
@@ -35,20 +38,31 @@ public enum PVR {
     public var size: PixelSize { PixelSize(w: width, h: height) }
   }
 
-  /// Texture-orientation metadata, matching the pages the incumbent pipeline
-  /// ships byte-for-byte: fourCC `PVR\3`, key 3 (TextureOrientation), 3 bytes
-  /// of axis data `[x: 0 Right, y: 1 Down, z: 0 Out]`.
+  /// Texture-orientation metadata: fourCC `PVR\3`, key 3 (TextureOrientation),
+  /// and a byte for each axis, 0 for right, down and in, 1 for left, up and out.
   ///
-  /// `y: Down` says the first row in the file is the *top* row, which is what
-  /// makes the map's top-left-origin coordinates describe these pixels. The
-  /// loader reads raw pixels and never parses this, but a page that says
-  /// otherwise would mislead every other tool that does.
+  /// Down says the first row in the file is the *top* row, which is what makes
+  /// the map's top-left-origin coordinates describe these pixels. The loader
+  /// reads raw pixels and never parses this, but a page that says otherwise would
+  /// mislead every other tool that does.
   static let orientationMetadata: [UInt8] = [
     0x50, 0x56, 0x52, 0x03,  // fourCC 'PVR\3'
     0x03, 0x00, 0x00, 0x00,  // key 3 — TextureOrientation
     0x03, 0x00, 0x00, 0x00,  // 3 bytes of data
-    0x00, 0x01, 0x00,  // x: Right, y: Down, z: Out
+    0x00, 0x00, 0x00,  // x: right, y: down, z: in
   ]
+
+  /// Reads the metadata of a page, which can hold other entries before this one.
+  private static func saysBottomRowFirst(_ metadata: Data) -> Bool {
+    var rest = metadata
+    while let key = rest.number(at: 4), let size = rest.number(at: 8) {
+      if rest.starts(with: magicBytes), key == 3 {
+        return rest.number(at: 13, bytes: 1).map { $0 != 0 } ?? false
+      }
+      rest = rest.dropFirst(12 + size)
+    }
+    return false
+  }
 
   // MARK: - Reading
 
@@ -99,7 +113,9 @@ public enum PVR {
       // page that is wrong in exactly the way nothing else catches.
       width: Int(u32(28)),
       height: Int(u32(24)),
-      metaDataSize: Int(u32(48)))
+      metaDataSize: Int(u32(48)),
+      saysBottomRowFirst: saysBottomRowFirst(
+        data.dropFirst(headerLength).prefix(Int(u32(48)))))
   }
 
   // MARK: - Writing

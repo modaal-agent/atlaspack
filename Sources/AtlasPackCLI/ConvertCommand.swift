@@ -39,7 +39,8 @@ enum ConvertCommand {
       OptionSpec("map", "file", "The export's map: .json (hash) or an APPL .plist."),
       OptionSpec(
         "page", "file",
-        "The export's page: .png, or a page of this tool: .pvr or\n.pvr.lzfse, premultiplied sRGB."),
+        "The export's page: .png, or a .pvr that is premultiplied sRGB.\n"
+          + "Without --map also a page of this tool, .pvr or .pvr.lzfse."),
       OptionSpec("out", "path", "The directory, or with one input the file, to write. Required."),
       OptionSpec("page-index", "n", "The number of this page in the atlas (default 1)."),
       OptionSpec("name", "atlas", "The atlas's name (default: the map's file name)."),
@@ -164,7 +165,8 @@ enum ConvertCommand {
       }
       var map = loaded.maps[0]
 
-      let page = try PageConverter.Source(contentsOf: pageURL)
+      let page = try PageConverter.Source(
+        contentsOf: pageURL, isOfContract: map.meta.modaal != nil)
       guard page.size == map.meta.size else {
         throw ContractError(
           "",
