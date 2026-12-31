@@ -24,8 +24,8 @@
 - **Pages are packed.** `pack` and `convert` write `<Atlas>.<n>.pvr.lzfse`, the
   PVR container packed with LZFSE, and every pixel comes back as it was. The 90
   pages of the game below take 69 MiB of files in place of 3,485, and 18 pages of
-  painted art 74 MiB in place of 285. `--compression astc4x4` stores blocks of
-  4 × 4 pixels in the ASTC format, packed the same way: 39 and 33 MiB, for
+  painted art 77 MiB in place of 285. `--compression astc4x4` stores blocks of
+  4 × 4 pixels in the ASTC format, packed the same way: 39 and 34 MiB, for
   small differences in the picture. `--compression none` writes the `.pvr` files
   of 0.1.
 

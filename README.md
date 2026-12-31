@@ -165,8 +165,8 @@ the 60 scenes above, which are flat drawings, and for 720 sprites of painted art
 
 | `--compression` | The page | Flat, 90 pages | Painted, 18 pages |
 | --- | --- | ---: | ---: |
-| `lzfse`, the default | `<Atlas>.<n>.pvr.lzfse`: RGBA pixels, packed with LZFSE | 69 MiB | 74 MiB |
-| `astc4x4` | `<Atlas>.<n>.pvr.lzfse`: ASTC blocks of 4 × 4 pixels, packed with LZFSE | 39 MiB | 33 MiB |
+| `lzfse`, the default | `<Atlas>.<n>.pvr.lzfse`: RGBA pixels, packed with LZFSE | 69 MiB | 77 MiB |
+| `astc4x4` | `<Atlas>.<n>.pvr.lzfse`: ASTC blocks of 4 × 4 pixels, packed with LZFSE | 39 MiB | 34 MiB |
 | `none` | `<Atlas>.<n>.pvr`: RGBA pixels | 3,485 MiB | 285 MiB |
 
 `lzfse` keeps every pixel. `astc4x4` keeps them nearly: the painted pages come
@@ -196,7 +196,8 @@ such as `compression_tool -encode` makes, is refused; `atlaspack convert --page
 On a page of ASTC blocks every sprite starts, with its extruded edge, at a
 multiple of four pixels. No block then has pixels of two sprites, whose colours
 would run into each other: over the sprites of the painted pages, the largest
-error at an edge falls from 159 to 85 of 255, for 0.9% more area.
+error at an edge falls from 118 to 91 of 255, for 0.9% more area and files that
+are 2% smaller.
 
 The blocks come from the texture library of macOS. Its versions of iOS 18.6 to
 27.3 and of macOS 26.6 make the same ones on Apple silicon, in every run, and
