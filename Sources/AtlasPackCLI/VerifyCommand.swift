@@ -8,13 +8,13 @@ import Foundation
   import AtlasPackImaging
 #endif
 
-/// The validator, and the subcommand `run_tests.sh` calls.
+/// The validator, and the subcommand a project's checks call.
 ///
 /// It takes **artifacts only** — maps, pages, and the sprites in `Art/<Atlas>/`.
-/// It never reads a packer project file: Modaal generally will not have one,
-/// users frequently do not either, and a `.tps` has been measured disagreeing
-/// with the export sitting beside it. Everything checked here is checked
-/// against what was actually produced.
+/// It never reads a packer project file: a project frequently will not have
+/// one, and a `.tps` has been measured disagreeing with the export sitting
+/// beside it. Everything checked here is checked against what was actually
+/// produced.
 enum VerifyCommand {
   static let spec = CommandSpec(
     name: "verify",

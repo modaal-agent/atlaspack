@@ -5,7 +5,7 @@ import Foundation
 
 /// The digest that ties a committed atlas back to the artwork it was packed
 /// from — our SmartUpdate. `verify` recomputes it from `Art/<Atlas>/` and fails
-/// on drift, which is what makes committing generated artifacts safe (D9).
+/// on drift, which is what makes committing generated artifacts safe.
 public enum SourceDigest {
   /// A manifest is hashed rather than the file bytes end to end. The manifest
   /// is stable, inspectable when someone needs to know *why* a digest moved,

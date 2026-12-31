@@ -4,8 +4,7 @@
 
 import PackageDescription
 
-// atlaspack — the sprite-atlas packer and validator for the Modaal
-// ios-ribs-spritekit template.
+// atlaspack — a sprite-atlas packer and validator for SpriteKit projects.
 //
 // Three targets, split along one line that matters: AtlasPackCore must build
 // and run on Linux with no Apple frameworks, because `verify` is the only
@@ -14,9 +13,9 @@ import PackageDescription
 // elsewhere; the CLI keeps `pack`/`convert` registered on every platform and
 // fails them with a clear message rather than hiding the subcommands.
 //
-// No third-party dependencies, deliberately. Scaffolded projects consume this
-// package by URL and pre-warm it from their run script, so every dependency is
-// a clone and a compile on someone's first build.
+// No third-party dependencies, deliberately. Projects consume this package by
+// URL and pre-warm it from their run script, so every dependency is a clone and
+// a compile on someone's first build.
 let package = Package(
   name: "atlaspack",
   platforms: [.macOS(.v13)],
