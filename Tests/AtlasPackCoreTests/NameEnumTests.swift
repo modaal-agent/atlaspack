@@ -157,8 +157,46 @@ struct AtlasLayoutTests {
 
   @Test("filenames follow the incumbent convention")
   func buildsFilenames() {
+    func page(_ compression: PageCompression) -> String {
+      AtlasLayout.pageFilename(atlas: "Backgrounds", page: 2, compression: compression)
+    }
     #expect(AtlasLayout.mapFilename(atlas: "Backgrounds", page: 1) == "Backgrounds.1.json")
-    #expect(AtlasLayout.pageFilename(atlas: "Backgrounds", page: 2) == "Backgrounds.2.pvr")
+    #expect(page(.none) == "Backgrounds.2.pvr")
+    #expect(page(.lzfse) == "Backgrounds.2.pvr.lzfse")
+    #expect(page(.astc4x4) == "Backgrounds.2.pvr.lzfse")
     #expect(AtlasLayout.namesFilename(atlas: "Backgrounds") == "BackgroundsSprite.swift")
+  }
+
+  /// A project whose loader reads contract 1.0 alone packs its art again with a
+  /// new atlaspack, and still gets pages that loader can read.
+  @Test("pages are packed, unless a directory has pages and none of them is")
+  func defaultCompression() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+    func compression() -> PageCompression { AtlasLayout.defaultCompression(in: directory.url) }
+
+    #expect(AtlasLayout.defaultCompression(in: directory.file("nowhere")) == .lzfse)
+    #expect(compression() == .lzfse)
+    try directory.write("{}", to: "Cards.1.json")
+    #expect(compression() == .lzfse)
+    try directory.writePage("Cards.1.pvr", width: 4, height: 4)
+    #expect(compression() == .none)
+    try directory.writePage("Icons.1.pvr.lzfse", width: 4, height: 4, compression: .lzfse)
+    #expect(compression() == .lzfse)
+  }
+
+  @Test("the files of an atlas are found in every form, and only this atlas's")
+  func filesOfAnAtlas() throws {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+    let own = ["Cards.1.json", "Cards.1.pvr", "Cards.1.pvr.lzfse", "Cards.10.pvr.lzfse"]
+    let others = [
+      "Cards.2.pvr.zip", "Cards.2.txt", "Cards.4.3.pvr", "CardsBack.3.json", "CardsSprite.swift",
+    ]
+    for name in own + others { try directory.write("", to: name) }
+
+    let files = try AtlasLayout.files(ofAtlas: "Cards", in: directory.url)
+    #expect(files.map(\.url.lastPathComponent) == own)
+    #expect(files.map(\.page) == [1, 1, 1, 10])
   }
 }

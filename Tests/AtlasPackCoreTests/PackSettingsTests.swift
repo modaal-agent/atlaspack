@@ -18,7 +18,7 @@ struct PackSettingsTests {
       """
       {
         "max-size": 2048, "max-pages": 3, "padding": 6, "extrude": 2, "border": 4,
-        "rotate": true, "trim": false
+        "rotate": true, "trim": false, "compression": "astc4x4"
       }
       """)
     #expect(settings.maxSize == 2048)
@@ -28,6 +28,7 @@ struct PackSettingsTests {
     #expect(settings.border == 4)
     #expect(settings.rotate == true)
     #expect(settings.trim == false)
+    #expect(settings.compression == .astc4x4)
     #expect(try parse("{}") == PackSettings())
   }
 
@@ -51,6 +52,8 @@ struct PackSettingsTests {
       (#"{"rotation": true}"#, "rotation"), (#"{"maxSize": 2048}"#, "maxSize"),
       (#"{"rotate": 1}"#, "rotate"), (#"{"padding": "4"}"#, "padding"),
       (#"{"padding": 1.5}"#, "padding"), (#"{"trim": null}"#, "trim"),
+      (#"{"compression": "astc"}"#, "lzfse, astc4x4 or none"),
+      (#"{"compression": true}"#, "compression"),
       ("[]", "object"), (#"{"rotate": true"#, "JSON"), ("", "JSON"),
     ])
   func refusals(text: String, mentions: String) throws {

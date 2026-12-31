@@ -163,9 +163,9 @@ public enum PlistMapConverter {
 
     let meta = Meta(
       app: ContractVersion.writerName,
-      version: ContractVersion.current,
-      image: AtlasLayout.pageFilename(atlas: atlasName, page: pageIndex),
-      format: "RGBA8888",
+      version: PageCompression.none.contractVersion,
+      image: AtlasLayout.pageFilename(atlas: atlasName, page: pageIndex, compression: .none),
+      format: PixelFormat.rgba8888.rawValue,
       size: pageSize,
       scale: "1",
       modaal: nil)

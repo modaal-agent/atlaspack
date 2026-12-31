@@ -14,8 +14,8 @@ enum PackCommand {
     summary: "Pack a directory of sprites into pages, maps and a name enum.",
     usage: ["pack <sources-dir> --out <dir> [options]"],
     details: """
-      Writes <Atlas>.<n>.pvr and <Atlas>.<n>.json for the pages 1, 2, …, and
-      <Atlas>Sprite.swift, which names the sprites of all of them.
+      Writes <Atlas>.<n>.pvr.lzfse and <Atlas>.<n>.json for the pages 1, 2, …,
+      and <Atlas>Sprite.swift, which names the sprites of all of them.
 
       An atlas takes as many pages as its artwork needs, and all of them load
       together: pack artwork that is never on screen at the same time as separate
@@ -50,6 +50,7 @@ enum PackCommand {
       OptionSpec(
         "trim", nil,
         "Leave out the transparent margin of each sprite. The loader\nhas to put the rest in its place."),
+      .compression,
       .quiet,
     ])
 
@@ -81,6 +82,7 @@ enum PackCommand {
       options.border = try arguments.int("border") ?? settings.border ?? options.border
       options.rotate = arguments.has("rotate") || (settings.rotate ?? options.rotate)
       options.trim = arguments.has("trim") || (settings.trim ?? options.trim)
+      options.compression = try arguments.compression(settings, in: outputDirectory)
 
       let result = try AtlasPacker(options: options).pack(
         sourcesDirectory: sourcesDirectory, atlasName: atlasName)
@@ -106,25 +108,21 @@ enum PackCommand {
         \(options.rotate ? ", \(result.rotatedCount) rotated" : "")\
         \(options.trim ? ", \(result.trimmedCount) trimmed" : "")
         """)
+      var written: Set<String> = []
       for (offset, page) in result.pages.enumerated() {
+        let pageFile = page.map.meta.image
         let mapFile = AtlasLayout.mapFilename(atlas: atlasName, page: offset + 1)
-        try writeIfChanged(
-          PVR.encode(
-            pixels: page.image.pixels, width: page.image.width, height: page.image.height),
-          to: outputDirectory.appendingPathComponent(page.map.meta.image))
+        let data = try PageConverter.encode(page.image, options.compression)
+        try writeIfChanged(data, to: outputDirectory.appendingPathComponent(pageFile))
         try writeIfChanged(
           page.map.encoded(), to: outputDirectory.appendingPathComponent(mapFile))
+        written.formUnion([pageFile, mapFile])
         let count = page.map.entries.count
         Output.info(
-          "  \(page.map.meta.image), \(mapFile) — \(page.map.meta.size.description), "
-            + "\(count) sprite\(count == 1 ? "" : "s")")
+          "  \(pageFile), \(mapFile) — \(page.map.meta.size.description), "
+            + "\(count) sprite\(count == 1 ? "" : "s"), \(Output.formatBytes(data.count))")
       }
-      for stale in try AtlasLayout.files(
-        ofAtlas: atlasName, afterPage: pageCount, in: outputDirectory)
-      {
-        try FileManager.default.removeItem(at: stale)
-        Output.info("  removed \(stale.lastPathComponent), a page this atlas no longer has")
-      }
+      try removeStalePages(ofAtlas: atlasName, written: written, in: outputDirectory)
 
       if let names {
         try writeNames(

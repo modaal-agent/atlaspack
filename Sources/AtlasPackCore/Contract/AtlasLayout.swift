@@ -3,16 +3,17 @@
 
 import Foundation
 
-/// On-disk naming: `<Name>.<n>.json` beside `<Name>.<n>.pvr`, `n` from 1.
-/// Keeps the incumbent pipeline's layout, so a migrated project's files sit
-/// where they always sat.
+/// On-disk naming: `<Name>.<n>.json` beside `<Name>.<n>.pvr.lzfse`, or
+/// `<Name>.<n>.pvr` for a page that is not packed, `n` from 1.
 public enum AtlasLayout {
   public static func mapFilename(atlas: String, page: Int) -> String {
     "\(atlas).\(page).json"
   }
 
-  public static func pageFilename(atlas: String, page: Int, ext: String = "pvr") -> String {
-    "\(atlas).\(page).\(ext)"
+  public static func pageFilename(
+    atlas: String, page: Int, compression: PageCompression
+  ) -> String {
+    "\(atlas).\(page).\(compression.fileExtension)"
   }
 
   public static func namesFilename(atlas: String) -> String {
@@ -53,16 +54,29 @@ public enum AtlasLayout {
     return name.page
   }
 
-  /// The files of an atlas's pages after page `count`: what a run that wrote
-  /// more pages left behind. A loader counts the pages up from 1, so it would
-  /// load them with the new ones.
-  public static func files(ofAtlas atlas: String, afterPage count: Int, in directory: URL) throws
-    -> [URL]
+  /// The maps and pages of an atlas in a directory, each with its page number.
+  public static func files(ofAtlas atlas: String, in directory: URL) throws
+    -> [(page: Int, url: URL)]
   {
     try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-      .filter { ["json", "pvr"].contains($0.pathExtension.lowercased()) }
-      .filter { page(of: $0, atlas: atlas).map { $0 > count } ?? false }
       .sorted { $0.path < $1.path }
+      .compactMap { url in
+        guard url.pathExtension.lowercased() == "json" || PageFile.isPage(url) else { return nil }
+        // `Cards.1.pvr.lzfse` has two extensions.
+        let isPacked = url.pathExtension.lowercased() == "lzfse"
+        let file = isPacked ? url.deletingPathExtension() : url
+        return page(of: file, atlas: atlas).map { (page: $0, url: url) }
+      }
+  }
+
+  /// How to store the pages of an atlas in a directory when nobody says it.
+  ///
+  /// Packed, unless the directory has pages and none of them is: the loader of
+  /// that project may be one that reads contract 1.0 only.
+  public static func defaultCompression(in directory: URL) -> PageCompression {
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    let isPlain = files.filter { $0.contains(".pvr") }.map { $0.hasSuffix(".pvr") }
+    return !isPlain.isEmpty && isPlain.allSatisfy { $0 } ? .none : .lzfse
   }
 
   /// Loads every atlas reachable from the given paths. A path may be a map

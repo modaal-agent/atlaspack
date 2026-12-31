@@ -97,27 +97,22 @@
       #expect(reloaded.meanChannelDifference(from: original) == 0)
     }
 
-    @Test("a PVR round trip preserves row order and every byte")
-    func pvrRoundTripIsLossless() throws {
+    @Test(
+      "a page without a loss keeps the row order and every byte",
+      arguments: [PageCompression.lzfse, .none])
+    func pageRoundTripIsLossless(compression: PageCompression) throws {
       let directory = try TemporaryDirectory()
       defer { directory.cleanUp() }
 
       let original = SpriteFactory.pattern(width: 13, height: 7, seed: 3)
-      let pngURL = directory.file("in.png")
-      try original.writePNG(to: pngURL)
+      let url = try directory.write(original, compression)
 
-      let pvrURL = directory.file("page.pvr")
-      let size = try PageConverter.encodePVR(from: pngURL, to: pvrURL)
-      #expect(size == PixelSize(w: 13, h: 7))
-
-      let header = try PVR.readHeader(ofFileAt: pvrURL)
-      #expect(header.premultiplied)
-      #expect(header.isSRGB)
-
-      let backURL = directory.file("out.png")
-      _ = try PageConverter.decodeToPNG(from: pvrURL, to: backURL)
-      let reloaded = try RGBAImage.load(contentsOf: backURL)
-      #expect(reloaded.meanChannelDifference(from: original) == 0)
+      let page = try PageFile(contentsOf: url)
+      #expect(page.header.size == PixelSize(w: 13, h: 7))
+      #expect(page.header.premultiplied)
+      #expect(page.header.isSRGB)
+      #expect(try [UInt8](page.pixels()) == original.pixels)
+      #expect(try PageConverter.Source(contentsOf: url).image().pixels == original.pixels)
     }
 
     /// Straight alpha is what every packer exports by default, so this is the

@@ -138,12 +138,12 @@ extension AtlasMap {
     // Only enforce the contract version on maps we wrote. A foreign producer's
     // `meta.version` describes its own format revision and is not ours to
     // police — TexturePacker happens to write "1.0" here too.
-    if app == ContractVersion.writerName, version != ContractVersion.current {
+    if app == ContractVersion.writerName, !ContractVersion.known.contains(version) {
       throw ContractError(
         "meta.version",
         """
         map was written by atlaspack at contract version '\(version)', \
-        but this build speaks '\(ContractVersion.current)'.
+        but this build speaks \(ContractVersion.known.joined(separator: " and ")).
         """)
     }
 

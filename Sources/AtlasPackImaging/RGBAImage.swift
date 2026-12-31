@@ -11,9 +11,9 @@
   /// An 8-bit RGBA raster: row-major, **top row first**, premultiplied, sRGB.
   ///
   /// Top-row-first matches the map's top-left-origin coordinates, PNG's own
-  /// scanline order, and the `y: Down` orientation the incumbent's PVR pages
-  /// declare — so no part of this pipeline ever flips anything, and there is no
-  /// axis convention to get wrong twice.
+  /// scanline order, and the orientation that the contract's pages declare. So
+  /// nothing in this pipeline is flipped but the `.pvr` of another packer that
+  /// declares the opposite.
   public struct RGBAImage: Sendable {
     public let width: Int
     public let height: Int
@@ -211,6 +211,17 @@
         }
       }
       return out
+    }
+
+    /// The rows in the opposite order.
+    func upsideDown() -> RGBAImage {
+      var flipped = RGBAImage(width: width, height: height)
+      let row = width * 4
+      for y in 0..<height {
+        let from = (height - 1 - y) * row
+        flipped.pixels.replaceSubrange(y * row..<(y + 1) * row, with: pixels[from..<from + row])
+      }
+      return flipped
     }
 
     /// The sub-image at `rect`.

@@ -37,7 +37,9 @@ behind it.
    job. This is not tidiness: `verify` is the only subcommand a Linux CI runner
    can run, and it stays that way only because nothing in the
    portable module can reach for ImageIO. Anything that touches pixels belongs
-   in `AtlasPackImaging`, guarded by `#if canImport(ImageIO)`.
+   in `AtlasPackImaging`, guarded by `#if canImport(ImageIO)`. What Foundation
+   has on Apple's platforms alone, such as LZFSE, stays behind a check like
+   `LZFSE.isAvailable`, and `verify` says what it leaves out without it.
 
 2. **Deterministic output, by construction.** The same sources must produce
    byte-identical pages, maps and enums. No timestamps, no absolute paths, no
@@ -132,7 +134,7 @@ A standard SwiftPM package:
 
 ```sh
 swift build
-swift test                 # 146 tests on macOS
+swift test                 # 175 tests on macOS
 swift build -c release
 ```
 
@@ -146,7 +148,7 @@ docker run --rm -v "$PWD":/src -w /src swift:6.1 \
             swift test --scratch-path /tmp/lb'
 ```
 
-That runs the 99 portable tests — the Imaging target, its tests and the tests of
+That runs the 114 portable tests — the Imaging target, its tests and the tests of
 `pack` and `convert` compile to nothing where ImageIO is absent, which is the
 intended shape rather than a gap.
 
@@ -155,11 +157,13 @@ Fixtures are generated, never committed as binaries:
 ```sh
 Scripts/make-fixture-artwork.py sprites /tmp/Art 10   # input for `pack`
 Scripts/make-fixture-artwork.py atlas   /tmp/Atlas    # a page + map, no decoder needed
+Scripts/make-fixture-artwork.py atlas   /tmp/Packed Smoke lzfse   # the same, packed
 ```
 
 The generator is standard-library-only Python so it runs on a bare CI runner,
 and the `atlas` mode writes a PVR page by hand — which is how the Linux job
-gets something for `verify` to check on a machine that could never pack it.
+gets something for `verify` to check on a machine that could never pack it. A
+packed page is made of LZFSE's uncompressed blocks there, which take no codec.
 
 CI runs exactly the commands above: [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
 (macOS build/test plus an end-to-end pack→verify→names→determinism smoke, the

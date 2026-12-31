@@ -358,6 +358,90 @@ struct ValidatorTests {
   }
 }
 
+@Suite("The validator on packed pages")
+struct PackedPageValidationTests {
+  /// Validates an atlas of one 64×64 page, which `alter` can damage first.
+  private func validate(
+    _ compression: PageCompression, mapFormat: PixelFormat? = nil, pixels: [UInt8]? = nil,
+    premultiplied: Bool = true, sRGB: Bool = true, height: Int = 64,
+    alter: (inout Data) -> Void = { _ in }
+  ) throws -> [Diagnostic] {
+    let directory = try TemporaryDirectory()
+    defer { directory.cleanUp() }
+    let name = AtlasLayout.pageFilename(atlas: "Test", page: 1, compression: compression)
+    let page = try directory.writePage(
+      name, width: 64, height: height, premultiplied: premultiplied, sRGB: sRGB, pixels: pixels,
+      compression: compression)
+    var data = try Data(contentsOf: page)
+    alter(&data)
+    try data.write(to: page)
+    let map = try directory.write(
+      MapFixture.json(
+        sprites: [MapFixture.Sprite("a", x: 1, y: 1, w: 62, h: 62)],
+        pageWidth: 64, pageHeight: 64, image: name, version: compression.contractVersion,
+        format: (mapFormat ?? compression.format).rawValue),
+      to: "Test.1.json")
+    return try AtlasValidator().validate(AtlasLayout.load(paths: [map])[0])
+  }
+
+  @Test("a page in every form passes", arguments: PageCompression.allCases)
+  func everyFormPasses(compression: PageCompression) throws {
+    let diagnostics = try validate(compression)
+    #expect(!diagnostics.hasErrors, "\(diagnostics.map(\.formatted))")
+    // Where the pixels cannot be unpacked, a check of them is left out, and
+    // that is said.
+    #expect(
+      diagnostics.codes(.note).contains("page.pixels-not-checked")
+        == (compression == .lzfse && !LZFSE.isAvailable))
+  }
+
+  @Test("the header of a packed page is checked", arguments: [PageCompression.lzfse, .astc4x4])
+  func headerIsChecked(compression: PageCompression) throws {
+    #expect(try validate(compression, height: 60).codes().contains("page.size-mismatch"))
+    #expect(try validate(compression, sRGB: false).codes().contains("page.color-space"))
+    #expect(
+      try validate(compression, premultiplied: false).codes().contains("page.straight-alpha"))
+  }
+
+  /// A loader picks what it does with the pixels by one of the two.
+  @Test("a map that names another pixel format than the page has is caught")
+  func formatMismatch() throws {
+    #expect(try validate(.astc4x4, mapFormat: .rgba8888).codes(.error) == ["meta.format"])
+    #expect(try validate(.lzfse, mapFormat: .astc4x4).codes(.error) == ["meta.format"])
+  }
+
+  /// The packed pixels end where the stream says, so a page can be a whole
+  /// stream and still have too few of them.
+  @Test("a page with fewer pixels than its header says is caught")
+  func missingPixels() throws {
+    let header = 8 + 67
+    let diagnostics = try validate(.lzfse) { data in
+      data = data.prefix(header) + LZFSE.plainBlock(Data(count: 64 * 63 * 4)) + data.suffix(4)
+    }
+    #expect(diagnostics.codes(.error) == ["page.truncated"])
+    #expect(diagnostics.first(code: "page.truncated")?.message.contains("16128") == true)
+    #expect(try validate(.none) { $0.removeLast() }.codes(.error) == ["page.truncated"])
+  }
+
+  @Test("a page whose stream ends early is unreadable")
+  func cutStream() throws {
+    let diagnostics = try validate(.astc4x4) { $0.removeLast(100) }
+    #expect(diagnostics.codes(.error) == ["page.unreadable"])
+  }
+
+  /// Blocks are close to the pixels that went in, so a colour in them can be a
+  /// little above its alpha in the best of pages.
+  @Test("straight alpha is found in packed RGBA pixels, and not looked for in blocks")
+  func straightAlphaPixels() throws {
+    let straight = TemporaryDirectory.rampPixels(width: 64, height: 64, premultiplied: false)
+    if LZFSE.isAvailable {
+      #expect(
+        try validate(.lzfse, pixels: straight).codes(.error) == ["page.pixels-not-premultiplied"])
+    }
+    #expect(try !validate(.astc4x4, pixels: Array(straight.suffix(4096))).hasErrors)
+  }
+}
+
 @Suite("Source drift")
 struct SourceDigestTests {
   @Test("a digest changes when any source byte changes")

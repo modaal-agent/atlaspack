@@ -39,7 +39,7 @@ jobs:
 
           # The same artwork on pages too small for it takes several.
           "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/Pages --name Smoke --max-size 48
-          test -f /tmp/smoke/Pages/Smoke.2.pvr
+          test -f /tmp/smoke/Pages/Smoke.2.pvr.lzfse
           "$BIN" verify /tmp/smoke/Pages/Smoke.1.json --sources /tmp/smoke/Art
           "$BIN" names /tmp/smoke/Pages/Smoke.1.json --check
 
@@ -51,6 +51,18 @@ jobs:
           grep -q '"trimmed": true' /tmp/smoke/Tight/Smoke.1.json
           "$BIN" verify /tmp/smoke/Tight --sources /tmp/smoke/TightArt
 
+          # Every form of a page. The system's own tool turns a packed page
+          # into the plain one.
+          for form in none astc4x4; do
+            "$BIN" pack /tmp/smoke/Art --out "/tmp/smoke/$form" --name Smoke --compression "$form"
+            "$BIN" verify "/tmp/smoke/$form" --sources /tmp/smoke/Art
+          done
+          test -f /tmp/smoke/none/Smoke.1.pvr
+          grep -q ASTC_4x4 /tmp/smoke/astc4x4/Smoke.1.json
+          compression_tool -decode -a lzfse \
+            -i /tmp/smoke/Atlases/Smoke.1.pvr.lzfse -o /tmp/smoke/unpacked.pvr
+          cmp /tmp/smoke/unpacked.pvr /tmp/smoke/none/Smoke.1.pvr
+
           # Determinism: the same artwork must produce the same bytes.
           "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/Atlases2 --name Smoke --quiet
           diff -r /tmp/smoke/Atlases /tmp/smoke/Atlases2
@@ -58,6 +70,9 @@ jobs:
           diff -r /tmp/smoke/Pages /tmp/smoke/Pages2
           "$BIN" pack /tmp/smoke/TightArt --out /tmp/smoke/Tight2 --name Smoke --quiet
           diff -r /tmp/smoke/Tight /tmp/smoke/Tight2
+          "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/astc4x4-2 --name Smoke \
+            --compression astc4x4 --quiet
+          diff -r /tmp/smoke/astc4x4 /tmp/smoke/astc4x4-2
           echo "pack is deterministic"
 
   linux:
@@ -96,6 +111,11 @@ jobs:
 
           python3 Scripts/make-fixture-artwork.py atlas /tmp/atlas Smoke
           "$BIN" verify /tmp/atlas --min-coverage 0.1
+          # The headers of a packed page can be read without LZFSE.
+          for form in lzfse astc4x4; do
+            python3 Scripts/make-fixture-artwork.py atlas "/tmp/$form" Smoke "$form"
+            "$BIN" verify "/tmp/$form" --min-coverage 0.1
+          done
           "$BIN" names /tmp/atlas --out /tmp/atlas/SmokeSprite.swift
           grep -q 'enum SmokeSprite' /tmp/atlas/SmokeSprite.swift
 

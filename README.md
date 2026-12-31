@@ -31,8 +31,8 @@ JSON (hash) format that free-tex-packer and Aseprite also emit:
   },
   "meta": {
     "app": "atlaspack",
-    "version": "1.0",
-    "image": "Backgrounds.1.pvr",
+    "version": "1.1",
+    "image": "Backgrounds.1.pvr.lzfse",
     "format": "RGBA8888",
     "size": { "w": 4056, "h": 3848 },
     "scale": "1",
@@ -78,6 +78,7 @@ measured frame.
 | Unknown `meta`/frame keys ignored; unknown `meta.modaal` keys an error | Producers stamp their own extras. `meta.modaal` is ours, so a typo in it is a real mistake. |
 | `pivot` is **known**, never ignored; its y origin is the **top** | Enabling *Write pivot points* adds `pivot` to every frame. A non-default pivot that is silently dropped misplaces the sprite by its own size, in a map that passes every other check. `pivot.y` is measured from the top, like every other coordinate in this format, so an anchor is `(x, 1 - y)` — but no consumer applies one yet, so a non-default pivot is refused by name rather than honoured. |
 | Pages are premultiplied, and it is checked in the **pixels** | Consumers composite raw page bytes as premultiplied and never premultiply on their own. The header flag is a claim; `r,g,b <= a` is arithmetic that premultiplying cannot violate. |
+| `version` is `1.1` for a map whose page is packed, `1.0` for any other | [Packed pages](#how-the-pages-are-stored) are what 1.1 adds. A consumer of 1.0 goes on reading every atlas without them. |
 | Pages are numbered from 1, names unique across all of them | An atlas is an ordered set of `(page, map)` pairs. |
 
 ## Subcommands
@@ -85,7 +86,7 @@ measured frame.
 | | What it does |
 | --- | --- |
 | `pack` | Sprites → pages + maps + name enum, as many pages as the artwork needs. `--rotate` and `--trim` make them smaller. |
-| `convert` | Another packer's PNG + JSON (or a legacy APPL plist) → premultiplied PVR + contract map, one call per page. |
+| `convert` | Another packer's PNG + JSON (or a legacy APPL plist) → premultiplied page + contract map, one call per page. |
 | `verify` | Checks artifacts against the contract, and with `--sources` against the artwork. Exits non-zero on error. |
 | `names` | Emits `enum <Atlas>Sprite: String, CaseIterable` for all pages of an atlas. `--check` reports drift without writing; it compares the enum declaration and skips the generated `//` comment header. |
 
@@ -104,9 +105,10 @@ machine that could never pack.
 ### Atlases of several pages
 
 A page is at most 4096 pixels on a side (`--max-size`), which is 64 MiB decoded.
-Artwork that needs more goes onto further pages, `<Atlas>.2.pvr`,
-`<Atlas>.3.pvr`, …, each cut to the sprites on it. One enum names the sprites of
-all pages, and code asks the atlas for a sprite without knowing its page.
+Artwork that needs more goes onto further pages, `<Atlas>.2.pvr.lzfse`,
+`<Atlas>.3.pvr.lzfse`, …, each cut to the sprites on it. One enum names the
+sprites of all pages, and code asks the atlas for a sprite without knowing its
+page.
 
 All pages of an atlas load together, so the split into atlases is still the
 decision about memory: pack artwork that is never on screen at the same time as
@@ -138,13 +140,14 @@ That makes them a property of the atlas. An atlas keeps its options in
 { "rotate": true, "trim": true, "padding": 4 }
 ```
 
-The file takes `max-size`, `max-pages`, `padding`, `extrude`, `border`, `rotate`
-and `trim`; an option on the command line comes before the one in the file.
-`verify --sources` reads `max-size` from it, and reports a changed file like a
-changed drawing, because the pages have to be packed again.
+The file takes `max-size`, `max-pages`, `padding`, `extrude`, `border`, `rotate`,
+`trim` and `compression`; an option on the command line comes before the one in
+the file. `verify --sources` reads `max-size` from it, and reports a changed file
+like a changed drawing, because the pages have to be packed again.
 
-What they save depends on the artwork. The sprites of a game with 60 scenes,
-3,932 in number, one atlas per scene:
+What they save depends on the artwork, and is memory: the pixels of a
+transparent margin take next to nothing in a packed file. The sprites of a game
+with 60 scenes, 3,932 in number, one atlas per scene:
 
 | | Pages | Decoded |
 | --- | ---: | ---: |
@@ -152,6 +155,54 @@ What they save depends on the artwork. The sprites of a game with 60 scenes,
 | `pack --rotate` | 88 | 3,435 MiB |
 | `pack --trim` | 84 | 3,208 MiB |
 | `pack --rotate --trim` | 83 | 3,139 MiB |
+
+### How the pages are stored
+
+A page is a PVR v3 container: a header, then the pixels, premultiplied sRGB, top
+row first. `--compression`, or `compression` in `atlaspack.json`, says what the
+pixels are and whether the page is packed. The sizes are those of the files, for
+the 60 scenes above, which are flat drawings, and for 720 sprites of painted art:
+
+| `--compression` | The page | Flat, 90 pages | Painted, 18 pages |
+| --- | --- | ---: | ---: |
+| `lzfse`, the default | `<Atlas>.<n>.pvr.lzfse`: RGBA pixels, packed with LZFSE | 69 MiB | 77 MiB |
+| `astc4x4` | `<Atlas>.<n>.pvr.lzfse`: ASTC blocks of 4 × 4 pixels, packed with LZFSE | 39 MiB | 34 MiB |
+| `none` | `<Atlas>.<n>.pvr`: RGBA pixels | 3,485 MiB | 285 MiB |
+
+`lzfse` keeps every pixel. `astc4x4` keeps them nearly: the painted pages come
+back with a signal-to-noise ratio of 45 dB, and single pixels differ in a picture
+enlarged four times. It is for painted art, whose files it halves. Whether a
+page takes less memory once it is loaded depends on the loader, not on the file.
+
+Packed pages need a loader that reads contract 1.1. So `pack` and `convert` leave
+the pages plain in a directory where all of them are, and say so; `--compression
+lzfse` packs them once the loader is up to date.
+
+A packed page is one LZFSE stream, and any LZFSE tool turns it into the plain
+container:
+
+```sh
+compression_tool -decode -a lzfse -i Cards.1.pvr.lzfse -o Cards.1.pvr
+```
+
+Its first block is an uncompressed one (`bvx-`, then the length as four bytes)
+that holds the header and nothing else. A consumer finds the PVR header at byte 8
+of the file, knows the size before it unpacks anything, and unpacks the pixels to
+the place where it wants them. `verify` checks the header, the size of the pixels
+and the ends of the blocks on every platform. A stream without that first block,
+such as `compression_tool -encode` makes, is refused; `atlaspack convert --page
+<file>.pvr --out <file>.pvr.lzfse` makes a page of the plain container.
+
+On a page of ASTC blocks every sprite starts, with its extruded edge, at a
+multiple of four pixels. No block then has pixels of two sprites, whose colours
+would run into each other: over the sprites of the painted pages, the largest
+error at an edge falls from 118 to 91 of 255, for 0.9% more area and files that
+are 2% smaller.
+
+The blocks come from the texture library of macOS. Its versions of iOS 18.6 to
+27.3 and of macOS 26.6 make the same ones on Apple silicon, in every run, and
+other ones on an Intel Mac. A team that commits its pages packs `astc4x4` atlases
+on one of the two kinds.
 
 ### How sprites are placed
 
@@ -258,8 +309,9 @@ the split keeps `verify` from implying coverage it does not have.
 | Hazard | Caught? |
 | --- | --- |
 | Encrypted sheet (content protection) | ✅ the page is neither PNG nor PVR |
+| A page that is cut, or not in the format its map names | ✅ from the headers, packed pages too |
 | Non-default `pivot` | ✅ refused by name |
-| Straight alpha under a premultiplied flag | ✅ `r,g,b <= a`, no decoder needed |
+| Straight alpha under a premultiplied flag | ✅ `r,g,b <= a` over RGBA pixels; packed ones on macOS only, and a note elsewhere |
 | `scale != 1`, or any resampling | ✅ `sourceSize` disagrees with the file |
 | `Crop` instead of `Trim` | ✅ with `--sources` |
 | Trim threshold eating soft edges | ✅ with `--sources`, on macOS |
@@ -267,6 +319,7 @@ the split keeps `verify` from implying coverage it does not have.
 | Stale artwork vs committed page | ✅ via `sourceDigest` |
 | Wasteful squared / power-of-two page | ⚠️ warning only |
 | Debug outlines drawn into the page | ❌ structurally perfect, visually wrong |
+| Artwork that ASTC blocks do not suit | ❌ `convert --page <page> --out page.png` shows the page as a loader gets it |
 | A stray normal-map sheet | ❌ nothing references it |
 | Multipack enabled without `{n}` | ❌ latent until an atlas outgrows a page |
 

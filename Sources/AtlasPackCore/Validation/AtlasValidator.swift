@@ -175,8 +175,8 @@ public struct AtlasValidator {
               \(pageURL.lastPathComponent) is \(actual.description).
               """, location: location))
         }
-        if pageURL.pathExtension.lowercased() == "pvr" {
-          diagnostics += validatePVRPage(at: pageURL, map: map, location: location)
+        if PageFile.isPage(pageURL) {
+          diagnostics += validatePageFile(at: pageURL, map: map, location: location)
         }
       } catch {
         diagnostics.append(
@@ -321,46 +321,36 @@ public struct AtlasValidator {
   /// Artwork reviewed on a light background looks slightly bold rather than
   /// broken, which is how such a page reaches a release.
   ///
-  /// Reads raw bytes out of an uncompressed container, so unlike the sprite
-  /// checks it needs no image decoder and runs on every platform.
+  /// Reads raw RGBA bytes, so unlike the sprite checks it needs no image decoder.
   private func validatePremultipliedPixels(
-    at url: URL, header: PVR.Header, location: String
+    _ pixels: Data, width: Int, file: String, location: String
   ) -> [Diagnostic] {
-    guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
-    let start = header.pixelDataOffset
-    let end = start + header.pixelDataLength
-    // A short file is already reported as `page.truncated`; scanning the
-    // fragment would add a second diagnostic for one defect.
-    guard data.count >= end else { return [] }
-
     var violations = 0
-    var firstIndex = -1
-    data.withUnsafeBytes { raw in
-      var offset = start
-      while offset < end {
-        let alpha = raw[offset + 3]
+    var first = -1
+    pixels.withUnsafeBytes { raw in
+      var offset = 0
+      while offset < raw.count {
         let peak = max(raw[offset], max(raw[offset + 1], raw[offset + 2]))
-        if peak > alpha {
+        if peak > raw[offset + 3] {
           violations += 1
-          if firstIndex < 0 { firstIndex = (offset - start) / 4 }
+          if first < 0 { first = offset }
         }
         offset += 4
       }
     }
-    guard violations > 0, firstIndex >= 0 else { return [] }
+    guard violations > 0 else { return [] }
 
-    let offset = start + firstIndex * 4
-    let pixel = data.withUnsafeBytes {
-      (r: $0[offset], g: $0[offset + 1], b: $0[offset + 2], a: $0[offset + 3])
+    let pixel = pixels.withUnsafeBytes {
+      (r: $0[first], g: $0[first + 1], b: $0[first + 2], a: $0[first + 3])
     }
-    let x = firstIndex % max(header.width, 1)
-    let y = firstIndex / max(header.width, 1)
+    let x = first / 4 % max(width, 1)
+    let y = first / 4 / max(width, 1)
 
     return [
       .error(
         "page.pixels-not-premultiplied",
         """
-        \(url.lastPathComponent) is marked premultiplied but \(violations) pixel(s) \
+        \(file) is marked premultiplied but \(violations) pixel(s) \
         carry a colour channel above their own alpha, which premultiplying cannot \
         produce — the page holds straight alpha and the flag is wrong. First at \
         (\(x), \(y)): rgba(\(pixel.r), \(pixel.g), \(pixel.b), \(pixel.a)). Convert \
@@ -369,32 +359,66 @@ public struct AtlasValidator {
     ]
   }
 
-  private func validatePVRPage(at url: URL, map: AtlasMap, location: String) -> [Diagnostic] {
+  private func validatePageFile(at url: URL, map: AtlasMap, location: String) -> [Diagnostic] {
     var diagnostics: [Diagnostic] = []
+    let name = url.lastPathComponent
     do {
-      let header = try PVR.readHeader(ofFileAt: url)
+      let page = try PageFile(contentsOf: url)
+      let header = page.header
+      let byteCount = try page.pixelByteCount()
+      let isWhole = byteCount == header.pixelDataLength
+      if !isWhole {
+        diagnostics.append(
+          .error(
+            "page.truncated",
+            """
+            \(name) holds \(byteCount) bytes of pixels; the header describes \
+            \(header.pixelDataLength)
+            """, location: location))
+      }
       if !header.premultiplied {
         diagnostics.append(
           .error(
             "page.straight-alpha",
             """
-            \(url.lastPathComponent) is not marked premultiplied. Packers export \
+            \(name) is not marked premultiplied. Packers export \
             straight alpha by default; `atlaspack convert` premultiplies.
             """, location: location))
-      } else {
+      } else if isWhole, header.format == .rgba8888 {
         // The flag above is a *claim*, written by whoever wrote the file. A
         // converter that stamps it and skips the arithmetic produces a page
         // that satisfies every structural check there is and still renders
-        // wrong, so the flag alone is not worth much. Check the pixels.
-        diagnostics += validatePremultipliedPixels(
-          at: url, header: header, location: location)
+        // wrong, so the flag alone is not worth much. Check the pixels. Those of
+        // ASTC blocks are close to the pixels that went in, not equal, so the
+        // rule does not hold for them.
+        if LZFSE.isAvailable || !page.isPacked {
+          diagnostics += validatePremultipliedPixels(
+            try page.pixels(), width: header.width, file: name, location: location)
+        } else {
+          diagnostics.append(
+            .note(
+              "page.pixels-not-checked",
+              """
+              this platform cannot unpack LZFSE, so whether the pixels of \(name) \
+              are premultiplied was not checked. Its header and its size were.
+              """, location: location))
+        }
       }
       if !header.isSRGB {
         diagnostics.append(
           .error(
             "page.color-space",
-            "\(url.lastPathComponent) is not tagged sRGB (colourSpace=\(header.colourSpace))",
+            "\(name) is not tagged sRGB (colourSpace=\(header.colourSpace))",
             location: location))
+      }
+      if map.meta.format != header.format.rawValue {
+        diagnostics.append(
+          .error(
+            "meta.format",
+            """
+            map says the pixels are \(map.meta.format) but \(name) holds \
+            \(header.format.rawValue)
+            """, location: location))
       }
       if let modaal = map.meta.modaal {
         if modaal.premultiplied != header.premultiplied {
@@ -415,19 +439,9 @@ public struct AtlasValidator {
               location: location))
         }
       }
-      let expected = header.pixelDataOffset + header.pixelDataLength
-      let actual =
-        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? nil
-      if let actual, actual != expected {
-        diagnostics.append(
-          .error(
-            "page.truncated",
-            "\(url.lastPathComponent) is \(actual) bytes; the header describes \(expected)",
-            location: location))
-      }
     } catch {
       diagnostics.append(
-        .error("page.unreadable", "\(url.lastPathComponent): \(error)", location: location))
+        .error("page.unreadable", "\(name): \(error)", location: location))
     }
     return diagnostics
   }

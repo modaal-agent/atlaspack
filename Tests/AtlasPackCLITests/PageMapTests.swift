@@ -105,21 +105,5 @@ extension CommandLineTests {
       #expect(atlases[0].pages.map(\.index) == [1, 2])
     }
 
-    @Test("the pages past the last one are found, and only this atlas's")
-    func stalePages() throws {
-      let directory = try TemporaryDirectory()
-      defer { directory.cleanUp() }
-      for page in [1, 2, 3, 10] {
-        try directory.writePage(page, of: "Cards", sprites: ["ace"], to: "Atlases")
-      }
-      try directory.writePage(3, of: "CardsBack", sprites: ["ace"], to: "Atlases")
-      try directory.writePage(3, of: "Cards.4", sprites: ["ace"], to: "Atlases")
-
-      let stale = try AtlasLayout.files(
-        ofAtlas: "Cards", afterPage: 2, in: directory.url.appendingPathComponent("Atlases"))
-      #expect(
-        stale.map(\.lastPathComponent)
-          == ["Cards.10.json", "Cards.10.pvr", "Cards.3.json", "Cards.3.pvr"])
-    }
   }
 }

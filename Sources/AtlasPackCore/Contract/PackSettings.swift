@@ -14,7 +14,7 @@ public struct PackSettings: Equatable, Sendable {
   public static let filename = "atlaspack.json"
   /// The options the file takes, in the order the help lists them.
   public static let names = [
-    "max-size", "max-pages", "padding", "extrude", "border", "rotate", "trim",
+    "max-size", "max-pages", "padding", "extrude", "border", "rotate", "trim", "compression",
   ]
 
   public var maxSize: Int?
@@ -24,6 +24,7 @@ public struct PackSettings: Equatable, Sendable {
   public var border: Int?
   public var rotate: Bool?
   public var trim: Bool?
+  public var compression: PageCompression?
 
   public init() {}
 
@@ -70,6 +71,9 @@ public struct PackSettings: Equatable, Sendable {
     border = try read("border", number, \.asInt)
     rotate = try read("rotate", "true or false", \.asBool)
     trim = try read("trim", "true or false", \.asBool)
+    compression = try read("compression", PageCompression.names) {
+      $0.asString.flatMap(PageCompression.init(rawValue:))
+    }
 
     // A misspelled option would otherwise be an atlas packed with the default.
     if let unknown = options.keys.filter({ !Self.names.contains($0) }).min() {

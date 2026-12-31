@@ -180,12 +180,21 @@ struct MapDecodingTests {
     #expect(map["a"]?.pivot == Pivot(x: 0, y: 0))
   }
 
-  @Test("a map atlaspack wrote at another contract version is refused")
-  func refusesForeignContractVersion() {
-    let json = MapFixture.json(
-      sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
-      pageWidth: 16, pageHeight: 16, app: "atlaspack", version: "2.0")
-    #expect(throws: ContractError.self) { try AtlasMap.decode(Data(json.utf8)) }
+  @Test("a map atlaspack wrote at a contract version this build does not know is refused")
+  func refusesForeignContractVersion() throws {
+    func decode(version: String) throws -> AtlasMap {
+      let json = MapFixture.json(
+        sprites: [MapFixture.Sprite("a", x: 0, y: 0, w: 8, h: 8)],
+        pageWidth: 16, pageHeight: 16, app: "atlaspack", version: version)
+      return try AtlasMap.decode(Data(json.utf8))
+    }
+    for compression in PageCompression.allCases {
+      #expect(
+        try decode(version: compression.contractVersion).meta.version
+          == compression.contractVersion)
+    }
+    #expect(throws: ContractError.self) { try decode(version: "1.2") }
+    #expect(throws: ContractError.self) { try decode(version: "2.0") }
   }
 
   /// TexturePacker also writes `"version": "1.0"`, but a producer's version

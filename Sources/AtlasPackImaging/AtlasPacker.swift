@@ -40,6 +40,8 @@
     /// artist's drawing then: a trimmed sprite needs a node that puts the part
     /// back in its place.
     public var trim = false
+    /// How the pages are stored.
+    public var compression = PageCompression.lzfse
 
     public init() {}
   }
@@ -179,11 +181,13 @@
               spriteSourceSize: sprite.part,
               sourceSize: sprite.sourceSize)))
       }
+      let compression = options.compression
       let meta = Meta(
         app: ContractVersion.writerName,
-        version: ContractVersion.current,
-        image: AtlasLayout.pageFilename(atlas: atlasName, page: pageIndex),
-        format: "RGBA8888",
+        version: compression.contractVersion,
+        image: AtlasLayout.pageFilename(
+          atlas: atlasName, page: pageIndex, compression: compression),
+        format: compression.format.rawValue,
         size: layout.size,
         scale: "1",
         modaal: ModaalMeta(
