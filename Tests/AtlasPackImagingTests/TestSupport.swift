@@ -95,6 +95,29 @@
     }
   }
 
+  extension PackedPage {
+    /// The artist's drawing of a sprite, put together again from the page: the
+    /// pixels under its rect, turned back, in their place on a clear canvas.
+    func drawing(of entry: AtlasMap.Entry) throws -> RGBAImage {
+      let frame = entry.frame
+      let onPage = try image.cropped(to: frame.sheetRect)
+      var drawing = RGBAImage(width: frame.sourceSize.w, height: frame.sourceSize.h)
+      for y in 0..<frame.frame.h {
+        for x in 0..<frame.frame.w {
+          // A quarter turn clockwise puts the sprite's top row on the right.
+          let from =
+            frame.rotated
+            ? onPage.byteOffset(x: frame.frame.h - 1 - y, y: x)
+            : onPage.byteOffset(x: x, y: y)
+          let to = drawing.byteOffset(
+            x: x + frame.spriteSourceSize.x, y: y + frame.spriteSourceSize.y)
+          drawing.pixels.replaceSubrange(to..<to + 4, with: onPage.pixels[from..<from + 4])
+        }
+      }
+      return drawing
+    }
+  }
+
   extension RGBAImage {
     /// Mean absolute per-channel difference, the same measure the node harness
     /// used. Zero means byte-identical.

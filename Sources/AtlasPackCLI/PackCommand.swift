@@ -15,8 +15,7 @@ enum PackCommand {
     usage: ["pack <sources-dir> --out <dir> [options]"],
     details: """
       Writes <Atlas>.<n>.pvr and <Atlas>.<n>.json for the pages 1, 2, …, and
-      <Atlas>Sprite.swift, which names the sprites of all of them. No sprite is
-      rotated or trimmed.
+      <Atlas>Sprite.swift, which names the sprites of all of them.
 
       An atlas takes as many pages as its artwork needs, and all of them load
       together: pack artwork that is never on screen at the same time as separate
@@ -40,6 +39,12 @@ enum PackCommand {
         "Edge pixels repeated around each sprite, against bleeding\n(default 1)."),
       OptionSpec(
         "border", "n", "Pixels between the sprites and the page's edge (default 1)."),
+      OptionSpec(
+        "rotate", nil,
+        "Lay sprites on their side where that makes a page smaller.\nThe loader has to turn them back."),
+      OptionSpec(
+        "trim", nil,
+        "Leave out the transparent margin of each sprite. The loader\nhas to put the rest in its place."),
       .quiet,
     ])
 
@@ -67,6 +72,8 @@ enum PackCommand {
       options.padding = try arguments.int("padding", default: options.padding)
       options.extrude = try arguments.int("extrude", default: options.extrude)
       options.border = try arguments.int("border", default: options.border)
+      options.rotate = arguments.has("rotate")
+      options.trim = arguments.has("trim")
 
       let result = try AtlasPacker(options: options).pack(
         sourcesDirectory: sourcesDirectory, atlasName: atlasName)
@@ -88,7 +95,9 @@ enum PackCommand {
         packed \(result.spriteNames.count) sprites into \
         \(pageCount) page\(pageCount == 1 ? "" : "s") \
         (\(String(format: "%.1f", result.coverage * 100))% covered, \
-        \(Output.formatBytes(result.decodedBytes)) decoded)
+        \(Output.formatBytes(result.decodedBytes)) decoded)\
+        \(options.rotate ? ", \(result.rotatedCount) rotated" : "")\
+        \(options.trim ? ", \(result.trimmedCount) trimmed" : "")
         """)
       for (offset, page) in result.pages.enumerated() {
         let mapFile = AtlasLayout.mapFilename(atlas: atlasName, page: offset + 1)

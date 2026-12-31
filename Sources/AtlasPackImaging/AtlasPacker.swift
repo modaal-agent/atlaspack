@@ -28,6 +28,18 @@
     /// Every page of an atlas loads with it, so this is the atlas's memory
     /// budget: at the default page size, one page is at most 64 MiB decoded.
     public var maxPages: Int?
+    /// Whether a sprite may lie a quarter turn clockwise where the page gets
+    /// smaller by it.
+    ///
+    /// Off, because a texture over a part of the page cannot turn it back: a
+    /// rotated sprite needs a node that does.
+    public var rotate = false
+    /// Whether to leave out the transparent margin of a sprite.
+    ///
+    /// Off, because a texture over a part of the page is smaller than the
+    /// artist's drawing then: a trimmed sprite needs a node that puts the part
+    /// back in its place.
+    public var trim = false
 
     public init() {}
   }
@@ -47,6 +59,13 @@
     /// Every sprite of the atlas, across its pages.
     public var spriteNames: [String] { pages.flatMap { $0.map.names } }
 
+    public var rotatedCount: Int { count(\.rotated) }
+    public var trimmedCount: Int { count(\.trimmed) }
+
+    private func count(_ isCounted: (Frame) -> Bool) -> Int {
+      pages.reduce(0) { $0 + $1.map.entries.filter { isCounted($0.frame) }.count }
+    }
+
     /// Bytes the pages take once decoded.
     public var decodedBytes: Int { pages.reduce(0) { $0 + $1.map.meta.size.area * 4 } }
 
@@ -58,7 +77,24 @@
   }
 
   public struct AtlasPacker {
-    private typealias Sprite = (name: String, image: RGBAImage)
+    private struct Sprite {
+      var name: String
+      /// The size of the artist's drawing.
+      var sourceSize: PixelSize
+      /// The part of the drawing that goes on the page: all of it, unless
+      /// trimmed.
+      var part: PixelRect
+      /// The pixels of `part`.
+      var image: RGBAImage
+
+      init(name: String, drawing: RGBAImage, trim: Bool) throws {
+        self.name = name
+        sourceSize = drawing.size
+        let whole = PixelRect(x: 0, y: 0, w: drawing.width, h: drawing.height)
+        part = trim ? drawing.visiblePart() : whole
+        image = part == whole ? drawing : try drawing.cropped(to: part)
+      }
+    }
 
     public var options: PackOptions
 
@@ -96,45 +132,52 @@
 
       // Loaded in sorted-name order so the run is reproducible from the first
       // step; `PageSearch` chooses the placement orders.
-      var images: [Sprite] = []
-      images.reserveCapacity(sources.count)
+      var sprites: [Sprite] = []
+      sprites.reserveCapacity(sources.count)
       for source in sources {
         let image = try RGBAImage.load(contentsOf: source.url)
         guard image.width > 0, image.height > 0 else {
           throw ContractError(source.url.lastPathComponent, "has a zero dimension")
         }
-        images.append((source.name, image))
+        sprites.append(try Sprite(name: source.name, drawing: image, trim: options.trim))
       }
 
       let layouts = try PageSearch(
-        sprites: images.map { .init(name: $0.name, size: $0.image.size) }, options: options
+        sprites: sprites.map { .init(name: $0.name, size: $0.image.size) }, options: options
       ).pages()
 
       // One digest over all the artwork, on every page: `verify` tells pages of
       // one run from pages of two by it.
       let digest = try SourceDigest.compute(for: sources)
       let pages = layouts.enumerated().map { offset, layout in
-        draw(layout, images: images, atlasName: atlasName, pageIndex: offset + 1, digest: digest)
+        draw(layout, sprites: sprites, atlasName: atlasName, pageIndex: offset + 1, digest: digest)
       }
       return PackResult(pages: pages)
     }
 
     private func draw(
-      _ layout: PageLayout, images: [Sprite], atlasName: String, pageIndex: Int, digest: String
+      _ layout: PageLayout, sprites: [Sprite], atlasName: String, pageIndex: Int, digest: String
     ) -> PackedPage {
       var page = RGBAImage(width: layout.size.w, height: layout.size.h)
       var entries: [AtlasMap.Entry] = []
       var coveredArea = 0
-      for index in images.indices {
-        guard let rect = layout.placements[index] else { continue }
-        page.blit(images[index].image, x: rect.x, y: rect.y)
+      for (index, sprite) in sprites.enumerated() {
+        guard let placement = layout.placements[index] else { continue }
+        let rect = placement.rect
+        let image = placement.rotated ? sprite.image.rotatedClockwise() : sprite.image
+        page.blit(image, x: rect.x, y: rect.y)
         page.extrude(rect: rect, by: options.extrude)
         coveredArea += rect.w * rect.h
         entries.append(
           AtlasMap.Entry(
-            name: images[index].name,
-            producerName: images[index].name,
-            frame: Frame(frame: rect)))
+            name: sprite.name,
+            producerName: sprite.name,
+            frame: Frame(
+              frame: PixelRect(x: rect.x, y: rect.y, w: sprite.part.w, h: sprite.part.h),
+              rotated: placement.rotated,
+              trimmed: sprite.image.size != sprite.sourceSize,
+              spriteSourceSize: sprite.part,
+              sourceSize: sprite.sourceSize)))
       }
       let meta = Meta(
         app: ContractVersion.writerName,
@@ -151,6 +194,22 @@
           atlas: atlasName))
       return PackedPage(
         map: AtlasMap(entries: entries, meta: meta), image: page, coveredArea: coveredArea)
+    }
+  }
+
+  extension RGBAImage {
+    /// The image without its transparent margin.
+    ///
+    /// One transparent pixel stays on each side that has one. Linear filtering
+    /// blends the outermost visible pixels with it when a sprite is scaled or
+    /// turned, so the edge comes out as soft as that of the whole drawing.
+    fileprivate func visiblePart() -> PixelRect {
+      let visible = opaqueBounds(alphaThreshold: 1)
+      guard visible.w > 0 else { return PixelRect(x: 0, y: 0, w: 1, h: 1) }
+      let x = max(visible.x - 1, 0)
+      let y = max(visible.y - 1, 0)
+      return PixelRect(
+        x: x, y: y, w: min(visible.maxX + 1, width) - x, h: min(visible.maxY + 1, height) - y)
     }
   }
 

@@ -25,7 +25,14 @@
         let width = 4 + (index * 7) % 40
         let height = 4 + (index * 11) % 33
         let name = "\(prefix)_\(index)"
-        let image = SpriteFactory.pattern(width: width, height: height, seed: index)
+        // Every other one has a transparent margin, on some of its sides.
+        let image =
+          index.isMultiple(of: 2)
+          ? SpriteFactory.pattern(width: width, height: height, seed: index)
+          : SpriteFactory.patternWithMargin(
+            contentWidth: width, contentHeight: height,
+            margin: (left: index % 5, top: index % 3, right: index % 7, bottom: index % 2),
+            seed: index)
         try SpriteFactory.write(image, named: name, to: art)
         originals[name] = image
       }
@@ -42,38 +49,89 @@
     /// under each recorded rect are the artist's pixels — the map being
     /// internally consistent proves nothing, which is exactly how a real
     /// export shipped three silently-shrunken sprites.
-    @Test("every sprite lands byte-identical at the rect the map records")
-    func packedPixelsMatchTheirSources() throws {
+    @Test(
+      "every sprite lands byte-identical at the rect the map records",
+      arguments: [false, true], [false, true])
+    func packedPixelsMatchTheirSources(rotate: Bool, trim: Bool) throws {
       let directory = try TemporaryDirectory()
       defer { directory.cleanUp() }
-      let artwork = try makeArtwork(in: directory, count: 16)
+      var artwork = try makeArtwork(in: directory, count: 22)
+      // A wide sprite and a tall one, which lie side by side when one is turned.
+      for (name, size) in ["wide": (120, 9), "tall": (9, 120)] {
+        let image = SpriteFactory.pattern(width: size.0, height: size.1, seed: size.0)
+        try SpriteFactory.write(image, named: name, to: artwork.url)
+        artwork.originals[name] = image
+      }
 
-      let page = try onlyPage(
-        of: AtlasPacker().pack(sourcesDirectory: artwork.url, atlasName: "Test"))
+      let result = try AtlasPacker(options: turning(rotate, trimming: trim)).pack(
+        sourcesDirectory: artwork.url, atlasName: "Test")
+      let page = try onlyPage(of: result)
 
-      #expect(page.map.entries.count == 16)
+      #expect(page.map.entries.count == 24)
       for entry in page.map.entries {
         let original = try #require(artwork.originals[entry.name])
-        // pack writes flat atlases, so the sheet rect is the frame itself.
-        #expect(entry.frame.rotated == false)
-        #expect(entry.frame.trimmed == false)
         #expect(entry.frame.sourceSize == original.size)
-
-        let cropped = try page.image.cropped(to: entry.frame.sheetRect)
         #expect(
-          cropped.meanChannelDifference(from: original) == 0,
+          try page.drawing(of: entry).meanChannelDifference(from: original) == 0,
           "sprite '\(entry.name)' does not match its source")
       }
+      // Without the options an atlas is flat: a texture over a sprite's rect
+      // is the sprite.
+      #expect((result.rotatedCount > 0) == rotate)
+      #expect((result.trimmedCount > 0) == trim)
     }
 
-    @Test("no two sprites are placed on top of each other")
-    func placementsDoNotOverlap() throws {
+    private func turning(_ rotate: Bool, trimming trim: Bool) -> PackOptions {
+      var options = PackOptions()
+      options.rotate = rotate
+      options.trim = trim
+      return options
+    }
+
+    /// The pixel left at the edge is what linear filtering blends the visible
+    /// ones with, as in the whole drawing.
+    @Test("trimming leaves one transparent pixel on each side that has one")
+    func trimmedPart() throws {
+      let directory = try TemporaryDirectory()
+      defer { directory.cleanUp() }
+      let art = try directory.subdirectory("Art")
+      try SpriteFactory.write(
+        SpriteFactory.patternWithMargin(
+          contentWidth: 10, contentHeight: 8, margin: (left: 5, top: 1, right: 2, bottom: 0),
+          seed: 1), named: "leaf", to: art)
+      // One pixel of margin all around is what stays, so there is nothing to cut.
+      try SpriteFactory.write(
+        SpriteFactory.patternWithMargin(
+          contentWidth: 10, contentHeight: 8, margin: (left: 1, top: 1, right: 1, bottom: 1),
+          seed: 2), named: "stone", to: art)
+      try SpriteFactory.write(RGBAImage(width: 30, height: 20), named: "nothing", to: art)
+
+      let page = try onlyPage(
+        of: AtlasPacker(options: turning(false, trimming: true)).pack(
+          sourcesDirectory: art, atlasName: "Test"))
+
+      let leaf = try #require(page.map["leaf"])
+      #expect(leaf.trimmed)
+      #expect(leaf.sourceSize == PixelSize(w: 17, h: 9))
+      #expect(leaf.spriteSourceSize == PixelRect(x: 4, y: 0, w: 12, h: 9))
+      let stone = try #require(page.map["stone"])
+      #expect(!stone.trimmed)
+      #expect(stone.sourceSize == PixelSize(w: 12, h: 10))
+      let nothing = try #require(page.map["nothing"])
+      #expect(nothing.trimmed)
+      #expect(nothing.sourceSize == PixelSize(w: 30, h: 20))
+      #expect(nothing.spriteSourceSize == PixelRect(x: 0, y: 0, w: 1, h: 1))
+    }
+
+    @Test("no two sprites are placed on top of each other", arguments: [false, true])
+    func placementsDoNotOverlap(rotate: Bool) throws {
       let directory = try TemporaryDirectory()
       defer { directory.cleanUp() }
       let artwork = try makeArtwork(in: directory, count: 24)
 
       let page = try onlyPage(
-        of: AtlasPacker().pack(sourcesDirectory: artwork.url, atlasName: "Test"))
+        of: AtlasPacker(options: turning(rotate, trimming: false)).pack(
+          sourcesDirectory: artwork.url, atlasName: "Test"))
       let rects = page.map.entries.map(\.frame.sheetRect)
       for i in rects.indices {
         for j in rects.index(after: i)..<rects.endIndex {
@@ -82,14 +140,15 @@
       }
     }
 
-    @Test("everything sits inside the page it declares")
-    func placementsAreInBounds() throws {
+    @Test("everything sits inside the page it declares", arguments: [false, true])
+    func placementsAreInBounds(rotate: Bool) throws {
       let directory = try TemporaryDirectory()
       defer { directory.cleanUp() }
       let artwork = try makeArtwork(in: directory, count: 20)
 
       let page = try onlyPage(
-        of: AtlasPacker().pack(sourcesDirectory: artwork.url, atlasName: "Test"))
+        of: AtlasPacker(options: turning(rotate, trimming: false)).pack(
+          sourcesDirectory: artwork.url, atlasName: "Test"))
       let size = page.map.meta.size
       #expect(page.image.size == size)
       for entry in page.map.entries {
@@ -101,16 +160,17 @@
 
     /// Committed artifacts land in diffs and in code review; a packer that
     /// reshuffles on every run makes both useless.
-    @Test("two runs over the same artwork produce identical output")
-    func packIsDeterministic() throws {
+    @Test("two runs over the same artwork produce identical output", arguments: [false, true])
+    func packIsDeterministic(rotateAndTrim: Bool) throws {
       let directory = try TemporaryDirectory()
       defer { directory.cleanUp() }
       let artwork = try makeArtwork(in: directory, count: 18)
+      let packer = AtlasPacker(options: turning(rotateAndTrim, trimming: rotateAndTrim))
 
       let first = try onlyPage(
-        of: AtlasPacker().pack(sourcesDirectory: artwork.url, atlasName: "Test"))
+        of: packer.pack(sourcesDirectory: artwork.url, atlasName: "Test"))
       let second = try onlyPage(
-        of: AtlasPacker().pack(sourcesDirectory: artwork.url, atlasName: "Test"))
+        of: packer.pack(sourcesDirectory: artwork.url, atlasName: "Test"))
 
       #expect(first.map.encoded() == second.map.encoded())
       #expect(first.image.pixels == second.image.pixels)
@@ -210,15 +270,17 @@
       #expect(page.image.pixels[above] == page.image.pixels[top])
     }
 
-    @Test("packed output satisfies the contract it was written against")
-    func packedOutputValidates() throws {
+    @Test(
+      "packed output satisfies the contract it was written against", arguments: [false, true])
+    func packedOutputValidates(rotateAndTrim: Bool) throws {
       let directory = try TemporaryDirectory()
       defer { directory.cleanUp() }
       let artwork = try makeArtwork(in: directory, count: 14)
       let out = try directory.subdirectory("Atlases")
 
       try write(
-        AtlasPacker().pack(sourcesDirectory: artwork.url, atlasName: "Test"), to: out)
+        AtlasPacker(options: turning(rotateAndTrim, trimming: rotateAndTrim)).pack(
+          sourcesDirectory: artwork.url, atlasName: "Test"), to: out)
 
       let atlases = try AtlasLayout.load(paths: [out])
       let diagnostics = AtlasValidator().validate(

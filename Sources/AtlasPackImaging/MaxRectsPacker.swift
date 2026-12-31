@@ -6,7 +6,16 @@
   import AtlasPackCore
   import Foundation
 
-  /// Places the sprites of one page with the MaxRects method, no rotation.
+  /// Where a sprite lies on its page.
+  struct Placement: Equatable, Sendable {
+    /// The pixels it covers there.
+    var rect: PixelRect
+    /// Whether it lies a quarter turn clockwise, so `rect` is as wide as the
+    /// sprite is high.
+    var rotated: Bool
+  }
+
+  /// Places the sprites of one page with the MaxRects method.
   ///
   /// It keeps the largest free rectangles of the page, which overlap, and puts
   /// each sprite into the corner of the one its rule scores best. The method and
@@ -38,19 +47,28 @@
       self.rule = rule
     }
 
-    mutating func insert(width: Int, height: Int) -> PixelRect? {
-      let candidates = freeRects.lazy.filter { $0.w >= width && $0.h >= height }
-      guard
-        let free = candidates.min(by: {
-          score($0, width: width, height: height) < score($1, width: width, height: height)
-        })
-      else { return nil }
-      let placement = PixelRect(x: free.x, y: free.y, w: width, h: height)
-      take(placement)
+    /// Places a sprite of this size, or returns nil when the page has no room for
+    /// it. With `rotating` it may also be turned, where that scores better.
+    mutating func insert(width: Int, height: Int, rotating: Bool) -> Placement? {
+      var best: (score: (Int, Int, Int, Int), placement: Placement)?
+      func consider(_ free: PixelRect, _ width: Int, _ height: Int, rotated: Bool) {
+        guard free.w >= width, free.h >= height else { return }
+        let score = score(free, width: width, height: height)
+        if let best, best.score <= score { return }
+        let rect = PixelRect(x: free.x, y: free.y, w: width, h: height)
+        best = (score, Placement(rect: rect, rotated: rotated))
+      }
+      for free in freeRects {
+        consider(free, width, height, rotated: false)
+        if rotating, width != height { consider(free, height, width, rotated: true) }
+      }
+      guard let placement = best?.placement else { return nil }
+      take(placement.rect)
       return placement
     }
 
-    /// Lower is better; the position last, so that no two rectangles tie.
+    /// Lower is better; the position last. What still ties goes to the free
+    /// rectangle found first, unturned first.
     private func score(_ free: PixelRect, width: Int, height: Int) -> (Int, Int, Int, Int) {
       let short = min(free.w - width, free.h - height)
       let long = max(free.w - width, free.h - height)

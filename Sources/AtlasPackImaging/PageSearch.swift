@@ -8,7 +8,7 @@
 
   /// One page of an atlas: where each sprite goes, by its index, and the size.
   struct PageLayout {
-    var placements: [Int: PixelRect]
+    var placements: [Int: Placement]
     var size: PixelSize
   }
 
@@ -16,8 +16,9 @@
   ///
   /// No rule finds the smallest page directly, so this tries many layouts and
   /// keeps the smallest: every fit rule, with the sprites in every order, over a
-  /// range of page widths. All of it is a function of the sizes and names, so
-  /// the search does not cost determinism.
+  /// range of page widths, and with `PackOptions.rotate` all of that a second
+  /// time with sprites turned where they fit better. All of it is a function of
+  /// the sizes and names, so the search does not cost determinism.
   struct PageSearch {
     struct Sprite {
       var name: String
@@ -59,22 +60,38 @@
       }
     }
 
+    /// The pages of the atlas, or an error when it takes more than it may.
+    func pages() throws -> [PageLayout] {
+      var pages = pages(rotating: options.rotate)
+      if options.rotate, pages.count > 1 {
+        // A first page filled better can leave the next ones a worse rest.
+        // Turning sprites must not make an atlas larger.
+        let flat = self.pages(rotating: false)
+        func size(_ pages: [PageLayout]) -> (Int, Int) {
+          (pages.count, pages.reduce(0) { $0 + $1.size.area })
+        }
+        if size(flat) <= size(pages) { pages = flat }
+      }
+      if let maxPages = options.maxPages, pages.count > maxPages {
+        throw overflow(leaving: Set(pages[maxPages...].flatMap(\.placements.keys)))
+      }
+      return pages
+    }
+
     /// Fills pages of the largest size until the rest fits one, and cuts every
     /// page to the smallest size that holds its sprites.
-    func pages() throws -> [PageLayout] {
+    private func pages(rotating: Bool) -> [PageLayout] {
       var pages: [PageLayout] = []
       var rest = Set(sprites.indices)
       while !rest.isEmpty {
-        if let last = smallestPage(for: rest) {
+        if let last = smallestPage(for: rest, rotating: rotating) {
           pages.append(last)
           break
         }
-        let filled = fullestPage(from: rest)
+        let filled = fullestPage(from: rest, rotating: rotating)
         rest.subtract(filled.placements.keys)
-        if let maxPages = options.maxPages, pages.count + 1 >= maxPages {
-          throw overflow(leaving: rest)
-        }
-        pages.append(smallestPage(for: Set(filled.placements.keys)) ?? filled)
+        pages.append(
+          smallestPage(for: Set(filled.placements.keys), rotating: rotating) ?? filled)
       }
       return pages
     }
@@ -83,47 +100,60 @@
 
     /// The page of the smallest area that holds all of `set`, or nil when one
     /// page cannot.
-    private func smallestPage(for set: Set<Int>) -> PageLayout? {
+    private func smallestPage(for set: Set<Int>, rotating: Bool) -> PageLayout? {
       let slots = set.map { slot(of: $0) }
       let area = slots.reduce(0) { $0 + $1.area }
-      guard area <= usable * usable, let widest = slots.map(\.w).max() else { return nil }
-      let widths = widths(area: area, widest: widest)
-
-      var best: PageLayout?
-      forEachOrderAndRule(of: set) { order, rule in
-        for width in widths {
-          let placements = place(order, width: width, rule: rule, stopsAtFirstMiss: true)
-          guard placements.count == order.count else { continue }
+      guard area <= usable * usable else { return nil }
+      return best(of: attempts(for: set, rotating: rotating)) { attempt in
+        // The narrowest page that takes every sprite, on its side if it may be.
+        let widest = slots.map { attempt.rotating ? min($0.w, $0.h) : $0.w }.max() ?? 1
+        var smallest: PageLayout?
+        for width in widths(area: area, widest: widest) {
+          let placements = place(attempt, width: width, stopsAtFirstMiss: true)
+          guard placements.count == attempt.order.count else { continue }
           let page = layout(of: placements)
-          if page.size.area < best?.size.area ?? .max { best = page }
+          if page.size.area < smallest?.size.area ?? .max { smallest = page }
         }
+        return smallest.map { ($0, $0.size.area) }
       }
-      return best
     }
 
     /// A page of the largest size with as many pixels of sprites from `set` as
     /// a layout finds place for.
-    private func fullestPage(from set: Set<Int>) -> PageLayout {
-      var best: [Int: PixelRect] = [:]
-      var bestArea = 0
-      forEachOrderAndRule(of: set) { order, rule in
-        let placements = place(order, width: usable, rule: rule, stopsAtFirstMiss: false)
-        let area = placements.keys.reduce(0) { $0 + sprites[$1].size.area }
-        if area > bestArea {
-          best = placements
-          bestArea = area
-        }
+    private func fullestPage(from set: Set<Int>, rotating: Bool) -> PageLayout {
+      let placements = best(of: attempts(for: set, rotating: rotating)) { attempt in
+        let placements = place(attempt, width: usable, stopsAtFirstMiss: false)
+        return (placements, -placements.keys.reduce(0) { $0 + sprites[$1].size.area })
       }
-      return layout(of: best)
+      return layout(of: placements ?? [:])
     }
 
-    private func forEachOrderAndRule(
-      of set: Set<Int>, _ body: ([Int], MaxRectsPacker.Rule) -> Void
-    ) {
-      for order in orders {
-        let sprites = order.filter(set.contains)
-        for rule in MaxRectsPacker.Rule.allCases { body(sprites, rule) }
+    /// One way to lay out a page.
+    private struct Attempt {
+      var order: [Int]
+      var rule: MaxRectsPacker.Rule
+      var rotating: Bool
+    }
+
+    private func attempts(for set: Set<Int>, rotating: Bool) -> [Attempt] {
+      let orders = orders.map { $0.filter(set.contains) }
+      return (rotating ? [false, true] : [false]).flatMap { rotating in
+        orders.flatMap { order in
+          MaxRectsPacker.Rule.allCases.map { Attempt(order: order, rule: $0, rotating: rotating) }
+        }
       }
+    }
+
+    /// The outcome with the lowest cost, of the earliest attempt that has it.
+    private func best<Outcome>(
+      of attempts: [Attempt], _ outcome: (Attempt) -> (Outcome, cost: Int)?
+    ) -> Outcome? {
+      var best: (outcome: Outcome, cost: Int)?
+      for attempt in attempts {
+        guard let (found, cost) = outcome(attempt), cost < best?.cost ?? .max else { continue }
+        best = (found, cost)
+      }
+      return best?.outcome
     }
 
     /// Page widths to try, from narrow to wide: around the side of a square of
@@ -149,20 +179,25 @@
     /// Places the sprites one by one on a page of `width` and the full height,
     /// leaving out those that find no place.
     private func place(
-      _ order: [Int], width: Int, rule: MaxRectsPacker.Rule, stopsAtFirstMiss: Bool
-    ) -> [Int: PixelRect] {
-      var packer = MaxRectsPacker(width: width, height: usable, rule: rule)
-      var placements: [Int: PixelRect] = [:]
-      placements.reserveCapacity(order.count)
-      for index in order {
+      _ attempt: Attempt, width: Int, stopsAtFirstMiss: Bool
+    ) -> [Int: Placement] {
+      var packer = MaxRectsPacker(width: width, height: usable, rule: attempt.rule)
+      var placements: [Int: Placement] = [:]
+      placements.reserveCapacity(attempt.order.count)
+      for index in attempt.order {
         let slot = slot(of: index)
-        guard let place = packer.insert(width: slot.w, height: slot.h) else {
+        guard
+          var place = packer.insert(width: slot.w, height: slot.h, rotating: attempt.rotating)
+        else {
           if stopsAtFirstMiss { break }
           continue
         }
-        let size = sprites[index].size
-        placements[index] = PixelRect(
-          x: place.x + options.border, y: place.y + options.border, w: size.w, h: size.h)
+        // The sprite in the corner of its slot, without the gutter.
+        place.rect.x += options.border
+        place.rect.y += options.border
+        place.rect.w -= options.padding
+        place.rect.h -= options.padding
+        placements[index] = place
       }
       return placements
     }
@@ -174,9 +209,9 @@
       return PixelSize(w: size.w + options.padding, h: size.h + options.padding)
     }
 
-    private func layout(of placements: [Int: PixelRect]) -> PageLayout {
-      let right = placements.values.map(\.maxX).max() ?? 0
-      let bottom = placements.values.map(\.maxY).max() ?? 0
+    private func layout(of placements: [Int: Placement]) -> PageLayout {
+      let right = placements.values.map(\.rect.maxX).max() ?? 0
+      let bottom = placements.values.map(\.rect.maxY).max() ?? 0
       return PageLayout(
         placements: placements,
         size: PixelSize(w: side(right + options.border), h: side(bottom + options.border)))

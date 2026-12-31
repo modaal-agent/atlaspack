@@ -14,6 +14,13 @@
   the artwork needs more, for projects that hold an atlas to a memory budget;
   `--max-pages 1` is what 0.1 did.
 
+- **`pack --rotate` and `pack --trim`.** The first lays a sprite on its side, a
+  quarter turn clockwise, where that makes a page smaller. The second leaves out
+  the transparent margin of each sprite and records its place in the drawing.
+  The contract has had both from the start, so a loader that follows it draws
+  such a sprite as the artist drew it. They are off by default: a texture cut
+  out of the page can undo neither, only a node can.
+
 - **`--names-out <dir>` for `pack` and `convert`**, and a directory for `names
   --out`: the enum goes there under the file name that belongs to its type. The
   file of the atlas `Level_2` is `Level2Sprite.swift`, which a script that moves
@@ -65,14 +72,25 @@ The largest scene takes four pages and 239 MiB. The two scenes that still fail
 have sprites whose names give one enum case. The scene that gained most has a
 strip as wide as the page over small sprites: 55.6 MiB before, 12.4 MiB now.
 
+All 60 scenes, without an enum:
+
+| | Pages | Decoded |
+| --- | ---: | ---: |
+| `pack` | 90 | 3,485 MiB |
+| `pack --rotate` | 88 | 3,435 MiB |
+| `pack --trim` | 84 | 3,208 MiB |
+| `pack --rotate --trim` | 83 | 3,139 MiB |
+
 The rules are the ones TexturePacker's documentation names for its MaxRects
 algorithm. On 113 sheets that TexturePacker exported at any size without
-rotation, `pack` needs 1.3% less area in total for the same sprites, padding and
-border: less for 42 sheets, more for 58.
+rotation, `pack` needs 1.4% less area in total for the same sprites, padding and
+border: less for 44 sheets, more for 57. On 160 sheets with rotated sprites,
+`pack --rotate` needs 1.5% less: less for 112, more for 34.
 
-The 136 sprites measured for 0.1.0 take a page of 3900 × 3996 (59.45 MiB, 96.5%
+The 136 sprites measured for 0.1.0 take a page of 4096 × 3812 (59.56 MiB, 96.4%
 covered), against 3900 × 4096 (60.94 MiB) before and 4056 × 3848 (59.54 MiB) for
-TexturePacker with rotation and trimming.
+TexturePacker with rotation and trimming. With `--rotate --trim` the page is
+4092 × 3812 (59.50 MiB).
 
 ## [0.1.2] — 2026-12-08
 

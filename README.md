@@ -84,7 +84,7 @@ measured frame.
 
 | | What it does |
 | --- | --- |
-| `pack` | Sprites → pages + maps + name enum. Flat, unrotated, untrimmed, as many pages as the artwork needs. |
+| `pack` | Sprites → pages + maps + name enum, as many pages as the artwork needs. `--rotate` and `--trim` make them smaller. |
 | `convert` | Another packer's PNG + JSON (or a legacy APPL plist) → premultiplied PVR + contract map, one call per page. |
 | `verify` | Checks artifacts against the contract, and with `--sources` against the artwork. Exits non-zero on error. |
 | `names` | Emits `enum <Atlas>Sprite: String, CaseIterable` for all pages of an atlas. `--check` reports drift without writing; it compares the enum declaration and skips the generated `//` comment header. |
@@ -116,6 +116,31 @@ page, for projects that want to hear of it.
 `pack` removes the pages of an earlier run that the atlas no longer has. A
 loader counts pages up from 1 and would load them with the new ones.
 
+### Padding, rotation and trimming
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--padding <n>` | 2 | Keeps `n` pixels between sprites. At least twice `--extrude`. |
+| `--extrude <n>` | 1 | Repeats the edge pixels of each sprite `n` times into the padding. A sprite that is drawn scaled or between two pixels then takes its own colour at the edge, and not that of a neighbour. |
+| `--border <n>` | 1 | Keeps `n` pixels between the sprites and the page's edge. At least `--extrude`. |
+| `--rotate` | off | Lays a sprite on its side, a quarter turn clockwise, where that makes a page smaller. |
+| `--trim` | off | Leaves out the transparent margin of each sprite and records its place in the drawing. One transparent pixel stays on each side that has a margin, so the edge stays as soft as it was drawn. |
+
+Rotation and trimming need a loader that undoes them, which is why they are off
+by default. A node that shows the sprite can turn it and put it in its place. A
+texture cut out of the page can do neither, so an atlas whose sprites a game
+uses as plain textures, such as the frames of an animation, stays without both.
+
+What they save depends on the artwork. The sprites of a game with 60 scenes,
+3,932 in number, one atlas per scene:
+
+| | Pages | Decoded |
+| --- | ---: | ---: |
+| `pack` | 90 | 3,485 MiB |
+| `pack --rotate` | 88 | 3,435 MiB |
+| `pack --trim` | 84 | 3,208 MiB |
+| `pack --rotate --trim` | 83 | 3,139 MiB |
+
 ### How sprites are placed
 
 `pack` uses the MaxRects method of Jukka Jylänki's survey [*A Thousand Ways to
@@ -128,28 +153,37 @@ height and width) at every page width in steps of a tenth, and keeps the
 smallest page. That takes a few milliseconds for 100 sprites and two seconds for
 2,000 (release build, Apple M4 Pro).
 
+With `--rotate` it tries all of that a second time, with each sprite in the
+direction the rule likes better, and keeps the turned sprites only where they
+make the atlas smaller.
+
 The search depends on the sprites' sizes and names only, so the same artwork
 gives the same pages.
 
 ### Produce a subset, consume the superset
 
-`pack` writes only flat, unrotated, untrimmed atlases. `verify`, `names` and the
-loader handle **everything the contract allows**, because TexturePacker will
-emit it. That asymmetry keeps this tool small without capping what a real
-project can ship: outgrowing `pack` is a settings change in TexturePacker, not a
-migration.
+`verify`, `names` and the loader handle **everything the contract allows**,
+because TexturePacker will emit it. `pack` writes less: every sprite has a rect
+of its own, where the contract allows several names for one, and it never writes
+a `pivot`. That asymmetry keeps this tool small without capping what a project
+can ship, and the change to a licensed packer stays a change of one script.
 
-What the subset costs, on 136 sprites of real shipped artwork:
+The pages it makes, on 136 sprites of real shipped artwork:
 
-| | Page | Coverage | Resident |
+| | Page | Coverage | Decoded |
 | --- | --- | ---: | ---: |
 | TexturePacker, squared, no rotation | 4096 × 4096 | 89.7% | 64.00 MiB |
 | TexturePacker, rotation + trim | 4056 × 3848 | 96.4% | 59.54 MiB |
-| **`atlaspack pack`** | 3900 × 3996 | 96.5% | **59.45 MiB** |
+| `atlaspack pack` | 4096 × 3812 | 96.4% | 59.56 MiB |
+| `atlaspack pack --rotate --trim` | 4092 × 3812 | 96.4% | 59.50 MiB |
 
-Rotation is worth little on artwork like this. What trimming is worth depends on
-the margins the artist left: on 3,932 sprites of another game they are 9% of the
-pixels, and 43% in the scene that has the widest.
+And the area of the pages for the sprites of 273 sheets that TexturePacker
+exported at any size, with the same padding and border, where its own area is 1:
+
+| Sheets | `pack` | `pack --rotate` |
+| --- | ---: | ---: |
+| 113 without rotated sprites | 0.986 | 0.977 |
+| 160 with rotated sprites | 1.002 | 0.985 |
 
 ## Using it
 

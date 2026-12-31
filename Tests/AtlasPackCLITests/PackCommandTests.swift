@@ -3,6 +3,7 @@
 
 #if canImport(ImageIO)
 
+  import AtlasPackCore
   import AtlasPackImaging
   import Foundation
   import Testing
@@ -35,11 +36,18 @@
       private func pack(
         _ art: String, in directory: TemporaryDirectory, _ options: String...
       ) -> Int32 {
-        CommandLineTool.run(
-          [
-            "pack", directory.path(art), "--out", directory.path("Atlases"),
-            "--max-size", "48", "--quiet",
-          ] + options)
+        run("pack", art, in: directory, ["--max-size", "48"] + options)
+      }
+
+      private func run(
+        _ subcommand: String, _ art: String, in directory: TemporaryDirectory,
+        _ options: [String] = []
+      ) -> Int32 {
+        let atlases = directory.path("Atlases")
+        let paths =
+          subcommand == "pack"
+          ? [directory.path(art), "--out", atlases] : [atlases, "--sources", directory.path(art)]
+        return CommandLineTool.run([subcommand] + paths + ["--quiet"] + options)
       }
 
       @Test("pack writes a page and a map per page, and one enum")
@@ -117,6 +125,38 @@
         #expect(directory.files(in: "Content") == ["Level2Sprite.swift"])
       }
 
+      /// A wide sprite and three tall ones, each in the middle of a clear canvas.
+      private func writeStrips(to art: String, in directory: TemporaryDirectory) throws {
+        let out = directory.url.appendingPathComponent(art)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        for (index, size) in [(40, 4), (4, 40), (4, 40), (4, 40)].enumerated() {
+          var image = RGBAImage(width: size.0 + 6, height: size.1 + 6)
+          for y in 3..<3 + size.1 {
+            for x in 3..<3 + size.0 { image.pixels[image.byteOffset(x: x, y: y) + 3] = 255 }
+          }
+          try image.writePNG(to: out.appendingPathComponent("strip_\(index).png"))
+        }
+      }
+
+      private func frames(_ atlas: String, in directory: TemporaryDirectory) throws -> [Frame] {
+        try AtlasLayout.load(paths: [URL(fileURLWithPath: directory.path("Atlases/\(atlas).1.json"))])
+          .flatMap(\.pages).flatMap(\.map.entries).map(\.frame)
+      }
+
+      @Test("--rotate turns sprites, --trim leaves out their margins")
+      func rotateAndTrim() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.cleanUp() }
+        try writeStrips(to: "Art/Strips", in: directory)
+
+        #expect(run("pack", "Art/Strips", in: directory) == 0)
+        #expect(try frames("Strips", in: directory).allSatisfy { !$0.rotated && !$0.trimmed })
+
+        #expect(run("pack", "Art/Strips", in: directory, ["--rotate", "--trim"]) == 0)
+        #expect(try frames("Strips", in: directory).contains { $0.rotated })
+        #expect(try frames("Strips", in: directory).allSatisfy { $0.trimmed })
+      }
+
       @Test("with several atlases, --sources is the artwork of the one of its name")
       func sourcesOfOneAtlas() throws {
         let directory = try TemporaryDirectory()
@@ -125,13 +165,7 @@
         try directory.writeSprites(["close"], to: "Art/Icons")
         #expect(pack("Art/Cards", in: directory) == 0)
         #expect(pack("Art/Icons", in: directory) == 0)
-        func verify(_ sources: String) -> Int32 {
-          CommandLineTool.run(
-            [
-              "verify", directory.path("Atlases"), "--sources", directory.path(sources),
-              "--quiet",
-            ])
-        }
+        func verify(_ sources: String) -> Int32 { run("verify", sources, in: directory) }
 
         #expect(verify("Art/Cards") == 0)
         #expect(verify("Art/Icons") == 0)

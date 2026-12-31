@@ -43,11 +43,19 @@ jobs:
           "$BIN" verify /tmp/smoke/Pages/Smoke.1.json --sources /tmp/smoke/Art
           "$BIN" names /tmp/smoke/Pages/Smoke.1.json --check
 
+          # Sprites on their side and without their margins.
+          "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/Tight --name Smoke --rotate --trim
+          grep -q '"rotated": true' /tmp/smoke/Tight/Smoke.1.json
+          grep -q '"trimmed": true' /tmp/smoke/Tight/Smoke.1.json
+          "$BIN" verify /tmp/smoke/Tight --sources /tmp/smoke/Art
+
           # Determinism: the same artwork must produce the same bytes.
           "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/Atlases2 --name Smoke --quiet
           diff -r /tmp/smoke/Atlases /tmp/smoke/Atlases2
           "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/Pages2 --name Smoke --max-size 48 --quiet
           diff -r /tmp/smoke/Pages /tmp/smoke/Pages2
+          "$BIN" pack /tmp/smoke/Art --out /tmp/smoke/Tight2 --name Smoke --rotate --trim --quiet
+          diff -r /tmp/smoke/Tight /tmp/smoke/Tight2
           echo "pack is deterministic"
 
   linux:

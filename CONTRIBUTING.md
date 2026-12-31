@@ -72,9 +72,13 @@ behind it.
    sentence.
 
 7. **`pack` produces a subset; everything else consumes the superset.** `pack`
-   writes flat, unrotated, untrimmed atlases of one or more pages. `verify`,
-   `names` and the loader must handle rotation and trimming too, because
-   TexturePacker emits them. Do not "simplify" a consumer to match the producer.
+   gives every sprite a rect of its own and writes no `pivot`; TexturePacker can
+   put several names on one rect and write pivots. `verify`, `names` and the
+   loader must handle what the contract allows. Do not "simplify" a consumer to
+   match the producer.
+
+   Rotation and trimming stay off unless an atlas asks for them, because only
+   the code that draws the sprites can tell whether it undoes them.
 
 8. **This repository is public, and nothing in it names a private consumer.**
    No internal product or repository names, no internal file paths, no
@@ -128,7 +132,7 @@ A standard SwiftPM package:
 
 ```sh
 swift build
-swift test                 # 134 tests on macOS
+swift test                 # 139 tests on macOS
 swift build -c release
 ```
 

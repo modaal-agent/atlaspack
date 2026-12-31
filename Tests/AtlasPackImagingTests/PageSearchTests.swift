@@ -32,9 +32,12 @@
       return Double(covered) / Double(layout.size.area)
     }
 
-    @Test("sprites keep the padding between them and the border to the edge")
-    func gapsAreKept() throws {
+    @Test(
+      "sprites keep the padding between them and the border to the edge",
+      arguments: [false, true])
+    func gapsAreKept(rotate: Bool) throws {
       var options = PackOptions()
+      options.rotate = rotate
       options.maxPageDimension = 256
       options.padding = 6
       options.border = 3
@@ -46,7 +49,12 @@
       #expect(pages.count > 1)
       #expect(pages.flatMap(\.placements.keys).sorted() == Array(sprites.indices))
       for page in pages {
-        let rects = Array(page.placements.values)
+        for (index, placement) in page.placements {
+          let size = sprites[index].size
+          let expected = placement.rotated ? PixelSize(w: size.h, h: size.w) : size
+          #expect(PixelSize(w: placement.rect.w, h: placement.rect.h) == expected)
+        }
+        let rects = page.placements.values.map(\.rect)
         for (index, rect) in rects.enumerated() {
           #expect(rect.x >= 3 && rect.y >= 3)
           #expect(rect.maxX <= page.size.w - 3 && rect.maxY <= page.size.h - 3)
@@ -62,9 +70,10 @@
     /// Two folders with the same files give the same pages, whatever order the
     /// file system lists them in. Every size is there twice: equal sprites are
     /// told apart by their names.
-    @Test("the order of the sprites does not change the pages")
-    func orderDoesNotMatter() throws {
+    @Test("the order of the sprites does not change the pages", arguments: [false, true])
+    func orderDoesNotMatter(rotate: Bool) throws {
       var options = PackOptions()
+      options.rotate = rotate
       options.maxPageDimension = 256
       let sprites = sprites(scattered(25, upTo: 80) + scattered(25, upTo: 80))
       let reversed = Array(sprites.reversed())
@@ -93,6 +102,40 @@
       let pages = try PageSearch(sprites: sprites, options: options).pages()
       #expect(pages.count == 1)
       #expect(coverage(pages[0], sprites) > 0.85)
+    }
+
+    /// A wide strip and tall ones: the page has to be as wide as the one and as
+    /// high as the others, unless they may lie down.
+    @Test("a turned sprite saves the space it would leave empty")
+    func rotationSavesSpace() throws {
+      let sprites = sprites([(400, 40)] + Array(repeating: (40, 400), count: 3))
+      var options = PackOptions()
+      let flat = try PageSearch(sprites: sprites, options: options).pages()
+      options.rotate = true
+      let turned = try PageSearch(sprites: sprites, options: options).pages()
+
+      #expect(coverage(flat[0], sprites) < 0.6)
+      #expect(coverage(turned[0], sprites) > 0.9)
+      #expect(turned[0].placements.values.contains { $0.rotated })
+    }
+
+    /// Turning sprites fills the first pages better, and can leave the last ones
+    /// a rest that needs more space than without it.
+    @Test("rotation never makes an atlas larger")
+    func rotationIsNeverWorse() throws {
+      func size(_ pages: [PageLayout]) -> (Int, Int) {
+        (pages.count, pages.reduce(0) { $0 + $1.size.area })
+      }
+      var options = PackOptions()
+      options.maxPageDimension = 96
+      for count in stride(from: 5, to: 60, by: 9) {
+        let sprites = sprites(scattered(count, upTo: 80))
+        options.rotate = false
+        let flat = try PageSearch(sprites: sprites, options: options).pages()
+        options.rotate = true
+        let turned = try PageSearch(sprites: sprites, options: options).pages()
+        #expect(size(turned) <= size(flat), "\(count) sprites")
+      }
     }
 
     @Test("scattered sizes cover most of their page")

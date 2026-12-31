@@ -62,6 +62,27 @@
       #expect(image.pixels[image.byteOffset(x: 0, y: 1) + 2] == 255)
     }
 
+    /// The contract stores a rotated sprite clockwise. Turned the other way it
+    /// would still fit its rect, and be drawn upside down.
+    @Test("a clockwise turn puts the top row on the right")
+    func clockwiseTurn() {
+      var image = RGBAImage(width: 3, height: 2)
+      // 1 2 3
+      // 4 5 6
+      for (index, value) in [1, 2, 3, 4, 5, 6].enumerated() {
+        for channel in 0..<4 { image.pixels[index * 4 + channel] = UInt8(value * 10 + channel) }
+      }
+      let turned = image.rotatedClockwise()
+      #expect(turned.size == PixelSize(w: 2, h: 3))
+      // 4 1
+      // 5 2
+      // 6 3
+      let expected = [4, 1, 5, 2, 6, 3].flatMap { value in
+        (0..<4).map { UInt8(value * 10 + $0) }
+      }
+      #expect(turned.pixels == expected)
+    }
+
     @Test("a PNG round trip preserves row order")
     func pngRoundTripPreservesRowOrder() throws {
       let directory = try TemporaryDirectory()
