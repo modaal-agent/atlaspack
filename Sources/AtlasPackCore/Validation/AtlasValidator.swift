@@ -530,7 +530,7 @@ public struct AtlasValidator {
     }
     if let recorded = atlas.pages.first?.map.meta.modaal?.sourceDigest {
       do {
-        let actual = try SourceDigest.compute(for: sources)
+        let actual = try SourceDigest.compute(for: sources, in: sourcesDirectory)
         if actual != recorded {
           diagnostics.append(
             .error(

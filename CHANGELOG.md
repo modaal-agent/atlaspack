@@ -21,6 +21,11 @@
   such a sprite as the artist drew it. They are off by default: a texture cut
   out of the page can undo neither, only a node can.
 
+- **`atlaspack.json` beside the artwork** holds the options of its atlas, such
+  as `{"rotate": true, "padding": 4}`. An option on the command line comes
+  before the one in the file. `verify --sources` reads `max-size` from it and
+  reports a changed file like a changed drawing.
+
 - **`--names-out <dir>` for `pack` and `convert`**, and a directory for `names
   --out`: the enum goes there under the file name that belongs to its type. The
   file of the atlas `Level_2` is `Level2Sprite.swift`, which a script that moves
@@ -45,6 +50,9 @@
 - **`verify --sources` with several atlases compares the one that has the
   directory's name.** 0.1 compared every atlas with that artwork and reported
   the others as drifted. A name that none of the atlases has is a usage error.
+
+- In the library `AtlasPackCore`, `SourceDigest.compute(for:in:)` takes the
+  directory of the artwork too, for its `atlaspack.json`.
 
 ### Fixed
 

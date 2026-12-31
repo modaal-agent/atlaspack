@@ -138,13 +138,20 @@
         }
       }
 
+      private func write(_ settings: String, to art: String, in directory: TemporaryDirectory)
+        throws
+      {
+        try Data(settings.utf8).write(
+          to: URL(fileURLWithPath: directory.path("\(art)/atlaspack.json")))
+      }
+
       private func frames(_ atlas: String, in directory: TemporaryDirectory) throws -> [Frame] {
         try AtlasLayout.load(paths: [URL(fileURLWithPath: directory.path("Atlases/\(atlas).1.json"))])
           .flatMap(\.pages).flatMap(\.map.entries).map(\.frame)
       }
 
-      @Test("--rotate turns sprites, --trim leaves out their margins")
-      func rotateAndTrim() throws {
+      @Test("an atlas is packed with the options beside its artwork, or those of the call")
+      func optionsOfAnAtlas() throws {
         let directory = try TemporaryDirectory()
         defer { directory.cleanUp() }
         try writeStrips(to: "Art/Strips", in: directory)
@@ -155,6 +162,56 @@
         #expect(run("pack", "Art/Strips", in: directory, ["--rotate", "--trim"]) == 0)
         #expect(try frames("Strips", in: directory).contains { $0.rotated })
         #expect(try frames("Strips", in: directory).allSatisfy { $0.trimmed })
+
+        try write(#"{"trim": true, "border": 5}"#, to: "Art/Strips", in: directory)
+        #expect(run("pack", "Art/Strips", in: directory) == 0)
+        var frames = try frames("Strips", in: directory)
+        #expect(frames.allSatisfy { !$0.rotated && $0.trimmed })
+        #expect(frames.map(\.sheetRect.x).min() == 5)
+
+        #expect(run("pack", "Art/Strips", in: directory, ["--border", "7"]) == 0)
+        frames = try self.frames("Strips", in: directory)
+        #expect(frames.allSatisfy { $0.trimmed })
+        #expect(frames.map(\.sheetRect.x).min() == 7)
+      }
+
+      @Test("verify reports settings that changed after the atlas was packed")
+      func changedSettings() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.cleanUp() }
+        try writeStrips(to: "Art/Strips", in: directory)
+        #expect(run("pack", "Art/Strips", in: directory) == 0)
+        #expect(run("verify", "Art/Strips", in: directory) == 0)
+
+        try write(#"{"rotate": true}"#, to: "Art/Strips", in: directory)
+        #expect(run("verify", "Art/Strips", in: directory) == 1)
+        #expect(run("pack", "Art/Strips", in: directory) == 0)
+        #expect(run("verify", "Art/Strips", in: directory) == 0)
+      }
+
+      @Test("a page may be as large as the settings beside its artwork say")
+      func largePages() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.cleanUp() }
+        let out = directory.url.appendingPathComponent("Art/Ground")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try RGBAImage(width: 5000, height: 4).writePNG(to: out.appendingPathComponent("grass.png"))
+
+        #expect(run("pack", "Art/Ground", in: directory) == 1)
+        try write(#"{"max-size": 8192}"#, to: "Art/Ground", in: directory)
+        #expect(run("pack", "Art/Ground", in: directory) == 0)
+        #expect(run("verify", "Art/Ground", in: directory) == 0)
+        #expect(run("verify", "Art/Ground", in: directory, ["--max-size", "4096"]) == 1)
+      }
+
+      @Test("settings that cannot be read leave the atlas as it was")
+      func unreadableSettings() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.cleanUp() }
+        try writeStrips(to: "Art/Strips", in: directory)
+        try write(#"{"rotated": true}"#, to: "Art/Strips", in: directory)
+        #expect(run("pack", "Art/Strips", in: directory) == 1)
+        #expect(directory.files(in: "Atlases").isEmpty)
       }
 
       @Test("with several atlases, --sources is the artwork of the one of its name")

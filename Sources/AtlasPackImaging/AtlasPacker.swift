@@ -148,7 +148,7 @@
 
       // One digest over all the artwork, on every page: `verify` tells pages of
       // one run from pages of two by it.
-      let digest = try SourceDigest.compute(for: sources)
+      let digest = try SourceDigest.compute(for: sources, in: sourcesDirectory)
       let pages = layouts.enumerated().map { offset, layout in
         draw(layout, sprites: sprites, atlasName: atlasName, pageIndex: offset + 1, digest: digest)
       }

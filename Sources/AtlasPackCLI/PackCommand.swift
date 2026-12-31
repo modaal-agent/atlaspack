@@ -20,6 +20,11 @@ enum PackCommand {
       An atlas takes as many pages as its artwork needs, and all of them load
       together: pack artwork that is never on screen at the same time as separate
       atlases. Pages of an earlier run that this one does not need are removed.
+
+      \(PackSettings.filename) in <sources-dir> holds options of its atlas under the
+      same names, e.g. {"rotate": true, "padding": 4}. It takes
+      \(PackSettings.names.joined(separator: ", ")).
+      The command line overrides it.
       """,
     options: [
       OptionSpec("out", "dir", "Where the pages and maps go. Required."),
@@ -66,14 +71,16 @@ enum PackCommand {
       ?? sourcesDirectory.standardizedFileURL.lastPathComponent
 
     #if canImport(ImageIO)
+      let settings = try PackSettings(ofSources: sourcesDirectory)
       var options = PackOptions()
-      options.maxPageDimension = try arguments.int("max-size", default: options.maxPageDimension)
-      options.maxPages = try arguments.int("max-pages")
-      options.padding = try arguments.int("padding", default: options.padding)
-      options.extrude = try arguments.int("extrude", default: options.extrude)
-      options.border = try arguments.int("border", default: options.border)
-      options.rotate = arguments.has("rotate")
-      options.trim = arguments.has("trim")
+      options.maxPageDimension =
+        try arguments.int("max-size") ?? settings.maxSize ?? options.maxPageDimension
+      options.maxPages = try arguments.int("max-pages") ?? settings.maxPages
+      options.padding = try arguments.int("padding") ?? settings.padding ?? options.padding
+      options.extrude = try arguments.int("extrude") ?? settings.extrude ?? options.extrude
+      options.border = try arguments.int("border") ?? settings.border ?? options.border
+      options.rotate = arguments.has("rotate") || (settings.rotate ?? options.rotate)
+      options.trim = arguments.has("trim") || (settings.trim ?? options.trim)
 
       let result = try AtlasPacker(options: options).pack(
         sourcesDirectory: sourcesDirectory, atlasName: atlasName)

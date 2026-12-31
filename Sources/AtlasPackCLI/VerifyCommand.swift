@@ -30,7 +30,9 @@ enum VerifyCommand {
         "The artwork of one atlas, e.g. Art/<Atlas>. With several atlases\n"
           + "it is compared with the one of the directory's name."),
       OptionSpec(
-        "max-size", "n", "The longest side a page may have (default 4096)."),
+        "max-size", "n",
+        "The longest side a page may have (default: that of\n"
+          + "\(PackSettings.filename) in --sources, or 4096)."),
       OptionSpec(
         "min-coverage", "x",
         "Warn below this fraction of a page covered by sprites\n(default 0.6)."),
@@ -48,7 +50,7 @@ enum VerifyCommand {
     }
 
     var options = ValidationOptions()
-    options.maxPageDimension = try arguments.int("max-size", default: options.maxPageDimension)
+    let maxSize = try arguments.int("max-size")
     // `--allow-raw` checks a producer's export before conversion, where no
     // meta.modaal block exists yet.
     options.requireModaalMeta = !arguments.has("allow-raw")
@@ -60,12 +62,16 @@ enum VerifyCommand {
     let sources = arguments.url("sources")
     let sourcesOwner = try sources.map { try owner(of: $0, among: atlases) }
 
-    let validator = AtlasValidator(options: options)
     var errorCount = 0
     var warningCount = 0
 
     for atlas in atlases {
       let sourcesDirectory = atlas.name == sourcesOwner ? sources : nil
+      var options = options
+      options.maxPageDimension = try maxSize
+        ?? sourcesDirectory.flatMap { try PackSettings(ofSources: $0).maxSize }
+        ?? options.maxPageDimension
+      let validator = AtlasValidator(options: options)
       var diagnostics: [Diagnostic]
       #if canImport(ImageIO)
         diagnostics = validator.validate(

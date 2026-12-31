@@ -130,5 +130,7 @@ public enum AtlasLayout {
       .contentsOfDirectory(
         at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
       .filter { $0.pathExtension.lowercased() == "json" }
+      // An atlas can be packed into the directory of its artwork.
+      .filter { $0.lastPathComponent != PackSettings.filename }
   }
 }

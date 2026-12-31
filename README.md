@@ -131,6 +131,18 @@ by default. A node that shows the sprite can turn it and put it in its place. A
 texture cut out of the page can do neither, so an atlas whose sprites a game
 uses as plain textures, such as the frames of an animation, stays without both.
 
+That makes them a property of the atlas. An atlas keeps its options in
+`atlaspack.json`, beside its artwork:
+
+```json
+{ "rotate": true, "trim": true, "padding": 4 }
+```
+
+The file takes `max-size`, `max-pages`, `padding`, `extrude`, `border`, `rotate`
+and `trim`; an option on the command line comes before the one in the file.
+`verify --sources` reads `max-size` from it, and reports a changed file like a
+changed drawing, because the pages have to be packed again.
+
 What they save depends on the artwork. The sprites of a game with 60 scenes,
 3,932 in number, one atlas per scene:
 
